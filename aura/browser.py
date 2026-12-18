@@ -1,0 +1,93 @@
+import os
+from urllib.parse import urlsplit
+from .contracts import Observation, Denied, Stale
+
+HOSTS = set(filter(None, os.getenv("BROWSER_HOSTS", "").lower().split(",")))
+SELECTOR = 'a,button,input,textarea,select,[role],[contenteditable=true]'
+
+
+def allowed(url):
+    u = urlsplit(url)
+    return (u.scheme == "https" and u.hostname in HOSTS and u.port in (None, 443)
+            and not u.username and not u.password and "\\" not in url)
+
+
+class Browser:
+    def __init__(self):
+        from playwright.sync_api import sync_playwright
+        self.driver = sync_playwright().start()
+        try:
+            self.browser = self.driver.chromium.launch(headless=os.getenv("HEADLESS", "1") == "1")
+            self.context = self.browser.new_context(accept_downloads=False, service_workers="block")
+            self.context.set_default_timeout(5000)
+            self.context.route("**/*", lambda r: r.continue_() if allowed(r.request.url) else r.abort())
+            self.context.route_web_socket("**/*", lambda ws: ws.close())
+            self.context.on("page", lambda p: p.on("download", lambda d: d.cancel()))
+            self.page = self.context.new_page()
+        except Exception:
+            self.driver.stop()
+            raise
+
+    def observe(self, path=""):
+        p = self.page
+        if p.is_closed():
+            self.page = p = next(iter(self.context.pages), None) or self.context.new_page()
+        if p.url != "about:blank" and not allowed(p.url):
+            raise Denied("blocked origin")
+        elements = p.locator(SELECTOR).evaluate_all("""nodes => nodes.slice(0,150).flatMap((e,i)=>{
+          if (!e.getClientRects().length || e.type==='password' || e.type==='file'
+              || e.type==='hidden' || e.autocomplete?.startsWith('cc-')) return [];
+          return [{id:String(i),role:e.getAttribute('role')||e.type||e.tagName,
+            name:(e.getAttribute('aria-label')||e.labels?.[0]?.innerText||
+                  e.placeholder||e.innerText||'').slice(0,120),
+            value:(e.value||'').slice(0,1000), href:e.href||'', disabled:!!e.disabled}];
+        })""")
+        return Observation(adapter="browser", state=dict(
+            title=p.title(), url=p.url, tabs=[t.url for t in self.context.pages],
+            tab=str(self.context.pages.index(p)), text=p.locator("body").inner_text()[:10000],
+            elements=elements, scroll=p.evaluate("window.scrollY")))
+
+    def execute(self, a, before):
+        p = self.page
+        if a.op == "navigate":
+            if not allowed(a.value):
+                raise Denied("blocked origin")
+            response = p.goto(a.value, wait_until="domcontentloaded", timeout=15000)
+            if response and response.status >= 400:
+                raise RuntimeError("HTTP failure")
+        elif a.op == "tab":
+            self.page = self.context.new_page()
+        elif a.op == "switch":
+            if not a.target.isdecimal():
+                raise Denied()
+            self.page = self.context.pages[int(a.target)]
+            self.page.bring_to_front()
+        elif a.op == "close":
+            if len(self.context.pages) < 2:
+                raise Denied()
+            p.close()
+        elif a.op == "scroll":
+            p.mouse.wheel(0, int(a.value)*240)
+            p.wait_for_timeout(350)
+        elif a.op in ("fill", "select", "click"):
+            target = next((x for x in before.state["elements"] if x["id"] == a.target), None)
+            if not target or target["disabled"]:
+                raise Stale()
+            node = p.locator(SELECTOR).nth(int(a.target)).element_handle()
+            if not node or self.observe().fingerprint != before.fingerprint:
+                raise Stale()
+            if a.op == "click":
+                node.click()
+            elif a.op == "select":
+                node.select_option(value=a.value)
+            else:
+                node.fill(a.value)
+            p.wait_for_timeout(250)
+        elif a.op == "screenshot":
+            return p.screenshot(timeout=5000)
+
+    def close(self):
+        try:
+            self.browser.close()
+        finally:
+            self.driver.stop()
