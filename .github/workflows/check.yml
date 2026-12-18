@@ -34,6 +34,16 @@ jobs:
         with:
           node-version: '22'
       - run: cd ui && npm install && npm run build
+      - name: Exercise Electron and authenticated local API
+        run: |
+          mkdir workspace
+          export AURA_ROOT="$PWD/workspace"
+          export AURA_TOKEN=$(openssl rand -hex 32)
+          python -m uvicorn aura.api:app --host 127.0.0.1 --port 8765 --no-access-log &
+          PID=$!
+          trap 'kill "$PID"' EXIT
+          cd ui
+          xvfb-run -a node smoke.cjs
   windows:
     runs-on: windows-latest
     timeout-minutes: 10

@@ -35,6 +35,36 @@ class Fact:
         return digest(repr((self.scope, self.entity, self.attribute)))
 
 
+class Consistency:
+    """Validated paths through retrieval and evidence handling."""
+    edges = {
+        "READY": {"RETRIEVE_MEMORY", "COLLECT_EVIDENCE"},
+        "RETRIEVE_MEMORY": {"EVALUATE_RELIABILITY"},
+        "EVALUATE_RELIABILITY": {"NO_MEMORY", "USE_MEMORY", "VERIFY_MEMORY", "REOBSERVE"},
+        "COLLECT_EVIDENCE": {"COMPARE_VERSIONS"},
+        "COMPARE_VERSIONS": {"CONFIRM", "CONFLICT", "UPDATE_MEMORY", "INVALIDATE_MEMORY"},
+        "CONFLICT": {"RESOLVE_CONFLICT"},
+        "RESOLVE_CONFLICT": {"AUDIT_EVENT"},
+        "AUDIT_EVENT": {"REPLAN"},
+    }
+
+    @classmethod
+    def path(cls, decision):
+        reading = decision in cls.edges["EVALUATE_RELIABILITY"]
+        stages = ["READY"] + (["RETRIEVE_MEMORY", "EVALUATE_RELIABILITY"] if reading else
+                               ["COLLECT_EVIDENCE", "COMPARE_VERSIONS"])
+        stages.append(decision)
+        if decision == "CONFLICT":
+            stages.append("RESOLVE_CONFLICT")
+        stages.append("AUDIT_EVENT")
+        if decision in ("CONFLICT", "UPDATE_MEMORY", "INVALIDATE_MEMORY"):
+            stages.append("REPLAN")
+        for a, b in zip(stages, stages[1:]):
+            if b not in cls.edges.get(a, {"AUDIT_EVENT"}):
+                raise ValueError("illegal AIMC transition")
+        return stages
+
+
 def assess(age, half, confidence, trust, hits, misses, compatible, risk, importance,
            valid=True, omit=""):
     n = hits + misses
@@ -67,6 +97,7 @@ def current(c, subject):
 
 
 def audit(c, run, subject, previous, score, decision, reason, proofs, identifier=None):
+    Consistency.path(decision)
     row = dict(id=identifier or uid(), run=run, subject=subject, previous=previous,
                at=time.time(), score=score, decision=decision, reason=reason,
                proofs=proofs, next_step=NEXT[decision])

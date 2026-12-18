@@ -2,6 +2,7 @@ import ctypes
 import os
 from pathlib import Path
 import subprocess
+from .process import child_environment
 from .db import digest
 from .contracts import Observation, Denied, Stale
 from .vision import capture, regions
@@ -84,7 +85,7 @@ class Desktop:
         if a.op == "open":
             if a.target not in APPS or a.target not in LAUNCH:
                 raise Denied()
-            subprocess.Popen([str(Path(os.environ["SystemRoot"]) / LAUNCH[a.target])])
+            subprocess.Popen([str(Path(os.environ["SystemRoot"]) / LAUNCH[a.target])], env=child_environment())
             return
         if a.op == "focus":
             if a.target not in [x["id"] for x in before.state["windows"]]:

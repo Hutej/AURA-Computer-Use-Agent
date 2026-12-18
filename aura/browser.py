@@ -1,5 +1,6 @@
 import os
 from urllib.parse import urlsplit, urljoin
+from .process import child_environment
 from .contracts import Observation, Denied, Stale
 
 HOSTS = set(filter(None, os.getenv("BROWSER_HOSTS", "").lower().split(",")))
@@ -17,7 +18,7 @@ class Browser:
         from playwright.sync_api import sync_playwright
         self.driver = sync_playwright().start()
         try:
-            self.browser = self.driver.chromium.launch(headless=os.getenv("HEADLESS", "1") == "1")
+            self.browser = self.driver.chromium.launch(env=child_environment(), headless=os.getenv("HEADLESS", "1") == "1")
             self.context = self.browser.new_context(accept_downloads=False, service_workers="block")
             self.context.set_default_timeout(5000)
             self.context.route("**/*", self.route)

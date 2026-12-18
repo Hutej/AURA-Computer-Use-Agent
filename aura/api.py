@@ -106,16 +106,21 @@ def steps(run: str):
 
 @app.get("/memory")
 def memory():
-    return dict(beliefs=db.recent(db.beliefs, db.beliefs.c.version),
-                decisions=db.recent(db.decisions, db.decisions.c.at))
+    rows = db.recent(db.decisions, db.decisions.c.at)
+    for row in rows:
+        row["transitions"] = aimc.Consistency.path(row["decision"])
+    return dict(beliefs=db.recent(db.beliefs, db.beliefs.c.version), decisions=rows)
 
 
 @app.get("/versions/{subject}")
 def versions(subject: str):
-    return dict(versions=db.recent(db.versions, db.versions.c.number,
-                                   db.versions.c.subject == subject, 500),
-                evidence=db.recent(db.evidence, db.evidence.c.at,
-                                   db.evidence.c.subject == subject, 500))
+    import time
+    history = db.recent(db.versions, db.versions.c.number, db.versions.c.subject == subject, 500)
+    proofs = db.recent(db.evidence, db.evidence.c.at, db.evidence.c.subject == subject, 500)
+    for proof in proofs:
+        proof["observed_at"] = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(proof["at"]))
+        proof["age_seconds"] = round(time.time()-proof["at"], 2)
+    return dict(versions=history, evidence=proofs)
 
 
 @app.get("/settings")
