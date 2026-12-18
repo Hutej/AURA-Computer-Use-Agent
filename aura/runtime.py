@@ -1,0 +1,286 @@
+import json
+import os
+import threading
+import time
+from pathlib import Path
+from collections import Counter
+from . import aimc
+from .browser import Browser, HOSTS
+from .contracts import OPS, Denied, Stale
+from .db import digest, record, uid, engine, runs, tasks
+from .desktop import Desktop, APPS
+from .files import Files
+from .planner import Model
+from .verify import required, verify
+from .vision import regions
+
+
+class Cancelled(Exception):
+    pass
+
+
+class Limit(Exception):
+    pass
+
+
+class VerificationFailed(Exception):
+    pass
+
+
+TRANSITIONS = {
+    "IDLE": {"OBSERVING"},
+    "OBSERVING": {"PLANNING", "VERIFYING"},
+    "PLANNING": {"VALIDATING", "VERIFYING"},
+    "VALIDATING": {"EXECUTING", "WAITING_FOR_APPROVAL"},
+    "WAITING_FOR_APPROVAL": {"EXECUTING"},
+    "EXECUTING": {"OBSERVING"},
+    "VERIFYING": {"PLANNING", "COMPLETED"},
+    "RECOVERING": {"OBSERVING"},
+}
+
+LIMIT = int(os.getenv("MAX_STEPS", "20"))
+SECONDS = int(os.getenv("MAX_SECONDS", "300"))
+RETRIES = int(os.getenv("MAX_RETRIES", "3"))
+
+
+def capabilities():
+    return {k: v for k, v in OPS.items() if k == "files" or
+            (k == "browser" and HOSTS) or (k == "desktop" and APPS and os.name == "nt")}
+
+
+class Agent:
+    def __init__(self, instruction, model=None, resume=None):
+        self.id = uid()
+        self.task = uid()
+        self.instruction = instruction
+        self.model = model
+        self.stop = threading.Event()
+        self.approved = threading.Event()
+        self.state = "IDLE"
+        self.live = {}
+        self.history = []
+        self.providers = {}
+        self.last = {}
+        self.goals = []
+        self.attempts = Counter()
+        self.sent = set()
+        self.checkpoint = {}
+        self.resume = resume
+        self.deadline = time.monotonic() + SECONDS
+        with engine.begin() as c:
+            if resume:
+                prior = c.execute(runs.select().where(runs.c.id == resume)).mappings().one()
+                task = c.execute(tasks.select().where(tasks.c.id == prior.task)).mappings().one()
+                if task.objective_hash != digest(instruction) or prior.state == "COMPLETED":
+                    raise Denied()
+                self.task = prior.task
+                self.checkpoint = prior.checkpoint or {}
+                self.sent = set(self.checkpoint.get("sent", []))
+            else:
+                c.execute(tasks.insert().values(id=self.task, objective_hash=digest(instruction)))
+            c.execute(runs.insert().values(id=self.id, task=self.task, started=time.time(),
+                      state=self.state, checkpoint=self.checkpoint))
+
+    def guard(self):
+        if self.stop.is_set():
+            raise Cancelled()
+        if time.monotonic() >= self.deadline:
+            raise Limit()
+
+    def transition(self, state, **detail):
+        terminal = state in ("FAILED", "COMPLETED", "CANCELLED")
+        if state not in TRANSITIONS.get(self.state, set()) and state not in (
+                "FAILED", "CANCELLED", "RECOVERING"):
+            raise RuntimeError("illegal transition")
+        record(self.id, state, detail, self.checkpoint, terminal)
+        self.state = state
+        self.live.update(state=state, detail=detail)
+
+    def provider(self, adapter):
+        if adapter not in capabilities():
+            raise Denied()
+        if adapter not in self.providers:
+            if adapter == "desktop":
+                self.providers[adapter] = Desktop(self.provider("files"))
+            elif adapter == "browser":
+                self.providers[adapter] = Browser()
+            else:
+                self.providers[adapter] = Files(os.environ["AURA_ROOT"])
+        return self.providers[adapter]
+
+    def remember(self, observation, path, risk):
+        s = observation.state
+        adapter = observation.adapter
+        root = str(self.provider("files").root)
+        scope = digest(root)
+        context = digest(str((s.get("url"), s.get("window"), s.get("bounds"),
+                              s.get("identity"), s.get("modified"))))
+        entity = {"files": os.path.normcase(path or "."), "browser": s.get("url"),
+                  "desktop": (s.get("app"), s.get("window"))}[adapter]
+        facts = [aimc.Fact(scope, repr(entity), adapter, adapter, observation.fingerprint,
+                           context, observation.at, observation.id, valid=s.get("exists", True), risk=risk)]
+        if "identity" in s or "folder" in s:
+            folder = s.get("folder", path)
+            p = self.provider("files").resolve(folder)
+            stat = p.stat()
+            identity = f"{stat.st_dev}:{stat.st_ino}"
+            facts.append(aimc.Fact(scope, identity, "location",
+                         "files" if adapter == "files" else "explorer",
+                         digest(os.path.normcase(str(p))), digest(identity), observation.at, uid()))
+        results = []
+        for fact in facts:
+            decision = aimc.evaluate(self.id, fact)
+            update = aimc.collect(self.id, fact, decision)
+            results.append([decision["decision"], update["decision"], update["previous"]])
+            if update["decision"] == "CONFLICT":
+                raise Stale()
+        return results
+
+    def observe(self, adapter, path="", risk=.2, reuse=False):
+        self.guard()
+        provider = self.provider(adapter)
+        old = self.last.get((adapter, path))
+        if reuse and old and adapter == "files" and "digest" in old.state:
+            p = provider.resolve(path)
+            if p.is_file():
+                st = p.stat()
+                context = digest(str((None, None, None, f"{st.st_dev}:{st.st_ino}", st.st_mtime_ns)))
+                fact = aimc.Fact(digest(str(provider.root)), repr(os.path.normcase(path)),
+                                adapter, adapter, old.fingerprint, context, time.time(), uid())
+                assessment = aimc.evaluate(self.id, fact)
+                if assessment["decision"] == "USE_MEMORY" and assessment["proofs"] == [old.id]:
+                    self.history.append(dict(reused=old.id))
+                    return old
+        o = provider.observe(path)
+        memory = self.remember(o, path, risk)
+        self.last[adapter, path] = o
+        self.history.append(dict(observation=o.model_dump(), memory=memory))
+        self.live["observation"] = o.model_dump()
+        record(self.id, self.state, dict(adapter=adapter, observation=o.id, memory=memory))
+        return o
+
+    def approve(self, a, before):
+        self.approved.clear()
+        self.live["approval"] = dict(id=uid(), action=a.model_dump(), state=before.state)
+        self.transition("WAITING_FOR_APPROVAL", adapter=a.adapter, op=a.op)
+        try:
+            while not self.approved.wait(.15):
+                self.guard()
+            if a.adapter == "desktop":
+                self.stop.wait(2)
+            self.guard()
+        finally:
+            self.live.pop("approval", None)
+
+    def check(self, checks, before=None):
+        observed = {}
+        results = []
+        for c in checks:
+            key = (c.adapter, c.path)
+            if key not in observed:
+                observed[key] = self.observe(*key, risk=.9)
+            results.append(dict(field=c.field, adapter=c.adapter,
+                                passed=verify(c, observed[key], before)))
+        self.live["verification"] = results
+        self.history.append(dict(results=results))
+        record(self.id, self.state, dict(verification=results))
+        if not all(r["passed"] for r in results):
+            raise VerificationFailed()
+
+    def turn(self):
+        self.guard()
+        self.transition("PLANNING")
+        context = dict(instruction=self.instruction, capabilities=capabilities(),
+                       apps=sorted(APPS), hosts=sorted(HOSTS), resume=self.resume,
+                       checkpoint=self.checkpoint, goals=[c.model_dump() for c in self.goals],
+                       history=self.history[-5:])
+        plan = self.model.plan(json.dumps(context))
+        self.guard()
+        if not self.goals:
+            self.goals = plan.goals
+        self.live.update(plan=plan.model_dump(), goals=[c.model_dump() for c in self.goals])
+        if plan.finish:
+            self.transition("VERIFYING", final=True)
+            self.check(self.goals)
+            self.guard()
+            self.live["answer"] = plan.answer
+            self.transition("COMPLETED", verified=len(self.goals))
+            return True
+        a = plan.action
+        self.transition("VALIDATING", adapter=a.adapter, op=a.op)
+        key = (a.adapter, a.path)
+        provider = self.provider(a.adapter)
+        previous = self.last.get(key)
+        before = self.observe(*key, risk=.9 if a.consequential else .2, reuse=a.op == "read")
+        if a.consequential and (not previous or previous.id != plan.observation_id or
+                                previous.fingerprint != before.fingerprint):
+            raise Stale()
+        signature = digest(repr((key, a.op, a.target, a.value, before.fingerprint)))
+        self.attempts[signature] += 1
+        if self.attempts[signature] > 2 or signature in self.sent:
+            raise Limit()
+        checks = required(a, before)
+        if a.consequential:
+            self.approve(a, before)
+            fresh = self.observe(*key, risk=.9)
+            if fresh.fingerprint != before.fingerprint:
+                raise Stale()
+            self.sent.add(signature)
+        self.checkpoint = dict(sent=sorted(self.sent), last=a.op, adapter=a.adapter,
+                               observation=before.id, verified=False)
+        self.transition("EXECUTING", adapter=a.adapter, op=a.op)
+        self.guard()
+        result = provider.execute(a, before)
+        self.live["executed"] = a.model_dump()
+        self.history.append(dict(executed=a.op))
+        if isinstance(result, bytes):
+            self.live["image"] = result
+            self.history.append(dict(screen=digest(result), regions=regions(result)))
+        elif result is not None:
+            self.history.append(dict(result=result))
+            self.live["result"] = result
+        self.transition("OBSERVING")
+        if a.adapter == "desktop" and a.consequential:
+            self.stop.wait(.6)
+        self.transition("VERIFYING")
+        self.check(checks, before)
+        self.checkpoint["verified"] = bool(checks)
+        return False
+
+    def run(self):
+        retries = 0
+        try:
+            self.transition("OBSERVING")
+            self.observe("files")
+            self.model = self.model or Model()
+            for step in range(LIMIT):
+                self.live["step"] = step+1
+                try:
+                    if self.turn():
+                        return
+                except (Denied, PermissionError, Cancelled, Limit):
+                    raise
+                except Exception as error:
+                    retries += 1
+                    if retries > RETRIES:
+                        raise
+                    category = type(error).__name__
+                    self.transition("RECOVERING", category=category, attempt=retries)
+                    self.history.append(dict(error=category, instruction="reinspect and revise"))
+                    if "playwright" in type(error).__module__ and "browser" in self.providers:
+                        self.providers.pop("browser").close()
+                        self.last = {k:v for k,v in self.last.items() if k[0] != "browser"}
+                    self.stop.wait(.3)
+                    self.transition("OBSERVING")
+            raise Limit()
+        except Cancelled:
+            self.transition("CANCELLED")
+        except Exception as error:
+            self.transition("FAILED", category=type(error).__name__)
+        finally:
+            for provider in self.providers.values():
+                try:
+                    provider.close()
+                except Exception as error:
+                    record(self.id, self.state, dict(cleanup=type(error).__name__))
+            self.live.pop("image", None)
