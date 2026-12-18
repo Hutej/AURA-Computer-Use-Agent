@@ -82,6 +82,6 @@ def test_api(monkeypatch):
     from fastapi.testclient import TestClient
     client = TestClient(app)
     assert client.get("/live").status_code == 403
-    client.headers.update(Authorization="Bearer "+"x"*40)
+    client.headers["Authorization"] = "Bearer "+"x"*40
     assert client.get("/live").json()["state"] == "IDLE"
     assert client.get("/memory").status_code == 200

@@ -25,6 +25,10 @@ jobs:
       - run: alembic upgrade head
       - run: playwright install chromium --only-shell
       - run: python -m pytest -q
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: cd ui && npm install && npm run build
   windows:
     runs-on: windows-latest
     timeout-minutes: 10
