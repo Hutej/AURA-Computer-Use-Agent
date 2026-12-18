@@ -23,5 +23,18 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python -m compileall -q aura
       - run: alembic upgrade head
-      - run: playwright install --with-deps chromium
+      - run: playwright install chromium --only-shell
       - run: python -m pytest -q
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    env:
+      DATABASE_URL: sqlite:///native.db
+      DESKTOP_APPS: python.exe
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: pip install -r requirements.txt
+      - run: python -m pytest tests/test_windows.py -q
