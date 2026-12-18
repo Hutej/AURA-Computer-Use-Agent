@@ -215,6 +215,8 @@ class Agent:
         previous = self.last.get(key)
         if a.adapter == "files" and a.op in ("move", "copy"):
             provider.resolve(a.value)
+        if a.op in ("screenshot", "point") and os.getenv("ALLOW_SCREEN") != "1":
+            raise Denied("capture disabled")
         if a.adapter == "desktop" and a.op not in ("observe", "focus", "open") and not a.path:
             raise Denied("explicit window required")
         before = self.observe(*key, risk=.9 if a.consequential else .2, reuse=a.op == "read")
@@ -235,6 +237,14 @@ class Agent:
         self.checkpoint = dict(sent=sorted(self.sent), last=a.op, adapter=a.adapter,
                                observation=before.id, verified=False)
         self.transition("EXECUTING", adapter=a.adapter, op=a.op)
+        self.guard()
+        if a.consequential:
+            latest = provider.observe(a.path)
+            if latest.fingerprint != before.fingerprint:
+                self.remember(latest, a.path, .9)
+                self.last[key] = latest
+                self.history.append(dict(observation=latest.model_dump()))
+                raise Stale()
         self.guard()
         result = provider.execute(a, before)
         self.live["executed"] = a.model_dump()
@@ -295,3 +305,5 @@ class Agent:
                 except Exception as error:
                     record(self.id, self.state, dict(cleanup=type(error).__name__))
             self.live.pop("image", None)
+            self.providers.clear()
+            self.last.clear()

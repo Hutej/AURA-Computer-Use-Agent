@@ -9,6 +9,8 @@ from .db import engine, beliefs, versions, decisions, evidence, uid, digest
 
 HALF = {s: float(os.getenv("HALF_" + s.upper(), default)) for s, default in
         dict(files=600, desktop=12, browser=30, location=3600).items()}
+if any(not math.isfinite(t) or t <= 0 for t in HALF.values()):
+    raise ValueError("half-lives must be finite and positive")
 TRUST = {"files": .995, "desktop": .92, "browser": .96, "explorer": .85}
 NEXT = dict(NO_MEMORY="observe", USE_MEMORY="reuse", VERIFY_MEMORY="verify",
             REOBSERVE="observe", UPDATE_MEMORY="replan", INVALIDATE_MEMORY="locate",

@@ -1,4 +1,5 @@
 import os
+from urllib.parse import urlsplit
 from typing import Protocol
 import httpx
 from pydantic import Field, model_validator
@@ -47,7 +48,16 @@ class Model:
     def __init__(self):
         self.provider = os.getenv("LLM_PROVIDER", "ollama")
         self.name = os.environ["LLM_MODEL"]
+        if not self.name.strip():
+            raise ValueError("configure LLM_MODEL")
         self.base = os.getenv("LLM_BASE_URL", "http://localhost:11434").rstrip("/")
+
+        url = urlsplit(self.base)
+        if url.username or url.password or url.query or url.fragment or not url.hostname:
+            raise ValueError("invalid provider URL")
+        if url.scheme != "https" and not (url.scheme == "http" and url.hostname in
+                                          {"localhost", "127.0.0.1", "::1"}):
+            raise ValueError("remote models require HTTPS")
 
     def plan(self, context):
         messages = [dict(role="system", content=SYSTEM + os.getenv("PROMPT_SUFFIX", "")),

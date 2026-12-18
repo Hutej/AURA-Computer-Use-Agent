@@ -7,7 +7,7 @@ AURA is a local Windows research application. It combines a structured one-actio
 
 ## Implementation status
 
-The selected repository was empty at initial inspection. There was no code, browser controller or test suite to migrate. See the [architecture audit](docs/SYSTEM_ARCHITECTURE.md) and [known limitations](docs/KNOWN_LIMITATIONS.md). This project is under development. The [CI workflow](../../actions/workflows/check.yml) exercises PostgreSQL, real browser and native controls, scripted planner integration, policy replay and the frontend build. Live model quality and arbitrary applications need separate evaluation.
+The selected repository was empty at initial inspection. There was no code, browser controller or test suite to migrate. See the [architecture audit](docs/SYSTEM_ARCHITECTURE.md) and [known limitations](docs/KNOWN_LIMITATIONS.md). This project is under development. The [CI workflow](https://github.com/mohitgthb/AGENT-NEW/actions/workflows/check.yml) exercises PostgreSQL, real browser and native controls, scripted planner integration, policy replay and the frontend build. Live model quality and arbitrary applications need separate evaluation.
 
 | Topic | Guides |
 | --- | --- |

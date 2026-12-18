@@ -125,7 +125,10 @@ def versions(subject: str):
 
 @app.get("/settings")
 def settings():
-    return dict(provider=os.getenv("LLM_PROVIDER", "ollama"), model=os.getenv("LLM_MODEL"),
+    from urllib.parse import urlsplit
+    base = urlsplit(os.getenv("LLM_BASE_URL", "http://localhost:11434"))
+    return dict(modelHost=base.hostname, headless=os.getenv("HEADLESS","1") == "1",
+                ocr=os.getenv("OCR") == "1", provider=os.getenv("LLM_PROVIDER", "ollama"), model=os.getenv("LLM_MODEL"),
                 root=os.getenv("AURA_ROOT"), apps=sorted(APPS), hosts=sorted(HOSTS),
                 capabilities=capabilities(), steps=LIMIT, seconds=SECONDS, retries=RETRIES,
                 halfLives=aimc.HALF, screenshots=os.getenv("ALLOW_SCREEN") == "1")

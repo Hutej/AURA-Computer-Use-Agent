@@ -21,7 +21,7 @@ ollama list
 notepad .env
 ```
 
-Set AURA_TOKEN to the generated random string. Replace CHANGE_ME with the URL-encoded role password. Set LLM_MODEL to a model tag listed locally. Start Ollama if needed. For a first run leave browser and desktop permissions empty. Enable only necessary executable names and exact hosts, comma separated without spaces. Example values are notepad.exe,explorer.exe and example.org. For OCR install Tesseract in PATH and pytesseract in the venv, then set ALLOW_SCREEN=1 and OCR=1.
+Set AURA_TOKEN to the generated random string. Replace CHANGE_ME with the URL-encoded role password. Set LLM_MODEL to a model tag listed locally. Start Ollama if needed. For a first run leave browser and desktop permissions empty. Enable only necessary executable names and exact hosts, comma separated without spaces. Example values are notepad.exe,explorer.exe and example.org. For screenshots set ALLOW_SCREEN=1. For OCR install Tesseract in PATH and pytesseract in the venv, then set ALLOW_SCREEN=1 and OCR=1.
 
 ```powershell
 .\.venv\Scripts\python -m alembic upgrade head
