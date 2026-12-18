@@ -155,6 +155,8 @@ class Agent:
         memory = self.remember(o, path, risk)
         self.last[adapter, path] = o
         self.history.append(dict(observation=o.model_dump(), memory=memory))
+        if len(self.history) > 24:
+            del self.history[:-24]
         self.live["observation"] = o.model_dump()
         record(self.id, self.state, dict(adapter=adapter, observation=o.id, memory=memory))
         return o
@@ -211,6 +213,10 @@ class Agent:
         key = (a.adapter, a.path)
         provider = self.provider(a.adapter)
         previous = self.last.get(key)
+        if a.adapter == "files" and a.op in ("move", "copy"):
+            provider.resolve(a.value)
+        if a.adapter == "desktop" and a.op not in ("observe", "focus", "open") and not a.path:
+            raise Denied("explicit window required")
         before = self.observe(*key, risk=.9 if a.consequential else .2, reuse=a.op == "read")
         if a.consequential and (not previous or previous.id != plan.observation_id or
                                 previous.fingerprint != before.fingerprint):
@@ -245,6 +251,8 @@ class Agent:
         self.transition("VERIFYING")
         self.check(checks, before)
         self.checkpoint["verified"] = bool(checks)
+        if a.op == "observe" and previous and previous.fingerprint == before.fingerprint:
+            self.history.append(dict(progress="unchanged"))
         return False
 
     def run(self):
@@ -252,6 +260,9 @@ class Agent:
         try:
             self.transition("OBSERVING")
             self.observe("files")
+            if not self.model and self.instruction.startswith("/inspect "):
+                from .planner import Inspect
+                self.model = Inspect(self.instruction)
             self.model = self.model or Model()
             for step in range(LIMIT):
                 self.live["step"] = step+1

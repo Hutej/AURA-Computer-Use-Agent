@@ -51,6 +51,18 @@ class Files:
                     state["text"] = "\n".join(x.text for x in Document(p).paragraphs)[:16000]
         return Observation(adapter="files", state=state)
 
+    def walk(self, directory):
+        if not directory.is_dir():
+            return
+        for item in directory.iterdir():
+            try:
+                safe = self.resolve(str(item.relative_to(self.root)))
+            except Denied:
+                continue
+            yield safe
+            if safe.is_dir():
+                yield from self.walk(safe)
+
     def execute(self, a, before):
         p = self.resolve(a.path)
         if a.op == "read" and "text" not in before.state:
@@ -58,7 +70,7 @@ class Files:
         if a.op == "search":
             from itertools import islice
             matches = []
-            for candidate in islice(p.rglob("*", recurse_symlinks=False), 1000):
+            for candidate in islice(self.walk(p), 1000):
                 name = str(candidate.relative_to(self.root))
                 if a.value.casefold() in name.casefold():
                     try:

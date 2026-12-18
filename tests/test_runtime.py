@@ -85,3 +85,70 @@ def test_api(monkeypatch):
     client.headers["Authorization"] = "Bearer "+"x"*40
     assert client.get("/live").json()["state"] == "IDLE"
     assert client.get("/memory").status_code == 200
+
+
+def test_no_model(tmp_path, monkeypatch):
+    monkeypatch.setenv("AURA_ROOT", str(tmp_path))
+    a = Agent("/inspect .")
+    a.run()
+    assert a.state == "COMPLETED"
+
+
+@pytest.mark.skipif(not os.getenv("AURA_BROWSER_TEST"), reason="needs Chromium")
+def test_browser_to_file(tmp_path, monkeypatch):
+    from aura.browser import Browser
+    from aura import runtime
+    monkeypatch.setenv("AURA_ROOT", str(tmp_path))
+    monkeypatch.setattr(runtime, "HOSTS", {"example.org"})
+
+    class Transfer(Scripted):
+        def plan(self, raw):
+            ctx = json.loads(raw)
+            if self.calls == 0:
+                self.calls += 1
+                return Plan(objective="extract", constraints=[], steps=["read", "save"],
+                            goals=[dict(adapter="files", path="note.txt", field="text", expected="ok")],
+                            action=dict(adapter="browser", op="observe"))
+            if self.calls == 1:
+                self.value = [x["observation"]["state"]["text"] for x in ctx["history"]
+                              if "observation" in x and x["observation"]["adapter"]=="browser"][-1]
+                self.calls = 0
+                return super().plan(raw)
+            return super().plan(raw)
+
+    class Steps(Transfer):
+        def plan(self, raw):
+            if hasattr(self, "value"):
+                plan = Scripted.plan(self, raw)
+                if plan.action:
+                    plan.action.value = self.value
+                return plan
+            return super().plan(raw)
+
+    a = Agent("transfer", Steps())
+    browser = Browser()
+    browser.page.set_content("<main>ok</main>")
+    a.providers["browser"] = browser
+    def approve():
+        wait_approval(a)
+        a.approved.set()
+    with ThreadPoolExecutor(1) as pool:
+        job = pool.submit(approve)
+        a.run()
+        job.result()
+    assert a.state == "COMPLETED"
+    assert (tmp_path/"note.txt").read_text() == "ok"
+
+
+def test_stale_approval(tmp_path, monkeypatch):
+    monkeypatch.setenv("AURA_ROOT", str(tmp_path))
+    a = Agent("note", Scripted())
+    with ThreadPoolExecutor(1) as pool:
+        job = pool.submit(a.run)
+        wait_approval(a)
+        (tmp_path/"note.txt").write_text("external")
+        a.approved.set()
+        job.result(timeout=10)
+    assert a.state == "FAILED"
+    assert (tmp_path/"note.txt").read_text() == "external"
+    assert any(x.get("error") == "Stale" for x in a.history)

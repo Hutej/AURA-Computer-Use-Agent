@@ -71,3 +71,18 @@ class Model:
             result = response.raise_for_status().json()
         message = result["message"] if self.provider == "ollama" else result["choices"][0]["message"]
         return Plan.model_validate_json(message["content"])
+
+
+class Inspect:
+    """Explicit local diagnostic for operation without a language model."""
+    def __init__(self, instruction):
+        self.path = instruction.removeprefix("/inspect ").strip()
+        self.first = True
+
+    def plan(self, context):
+        goal = Condition(adapter="files", path=self.path, field="exists")
+        action = Action(adapter="files", op="observe", path=self.path) if self.first else None
+        self.first = False
+        return Plan(objective="Inspect a restricted path", constraints=["read only"],
+                    steps=["Observe", "Check existence"], goals=[goal], action=action,
+                    finish=action is None, answer="Path exists. See Computer for the observation.")

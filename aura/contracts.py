@@ -51,6 +51,10 @@ class Action(Strict):
             raise ValueError("target required")
         if self.op in ("navigate", "move", "copy", "key", "scroll", "search") and not self.value:
             raise ValueError("value required")
+        if self.adapter == "files" and self.op not in ("observe", "search") and not self.path:
+            raise ValueError("path required")
+        if self.adapter == "browser" and self.path:
+            raise ValueError("no browser path")
         if self.op in ("scroll",) and not 0 < abs(int(self.value)) <= 10:
             raise ValueError("scroll out of bounds")
         if self.op in ("click", "point", "key", "scroll", "close", "open", "tab") and not self.checks:

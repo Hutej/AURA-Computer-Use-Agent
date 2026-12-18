@@ -1,5 +1,5 @@
 import os
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urljoin
 from .contracts import Observation, Denied, Stale
 
 HOSTS = set(filter(None, os.getenv("BROWSER_HOSTS", "").lower().split(",")))
@@ -20,13 +20,24 @@ class Browser:
             self.browser = self.driver.chromium.launch(headless=os.getenv("HEADLESS", "1") == "1")
             self.context = self.browser.new_context(accept_downloads=False, service_workers="block")
             self.context.set_default_timeout(5000)
-            self.context.route("**/*", lambda r: r.continue_() if allowed(r.request.url) else r.abort())
+            self.context.route("**/*", self.route)
             self.context.route_web_socket("**/*", lambda ws: ws.close())
             self.context.on("page", lambda p: p.on("download", lambda d: d.cancel()))
             self.page = self.context.new_page()
         except Exception:
             self.driver.stop()
             raise
+
+    @staticmethod
+    def route(route):
+        request = route.request
+        if not allowed(request.url):
+            return route.abort()
+        response = route.fetch(max_redirects=0, timeout=12000)
+        location = response.headers.get("location")
+        if location and not allowed(urljoin(request.url, location)):
+            return route.abort()
+        return route.fulfill(response=response)
 
     def observe(self, path=""):
         p = self.page

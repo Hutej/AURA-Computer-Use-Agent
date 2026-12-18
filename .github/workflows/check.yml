@@ -25,6 +25,11 @@ jobs:
       - run: alembic upgrade head
       - run: playwright install chromium --only-shell
       - run: python -m pytest -q
+      - run: python -m aura.evaluate
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aimc-replay
+          path: results/
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
