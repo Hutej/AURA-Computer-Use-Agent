@@ -273,7 +273,18 @@ class Agent:
             if not self.model and self.instruction.startswith("/inspect "):
                 from .planner import Inspect
                 self.model = Inspect(self.instruction)
-            self.model = self.model or Model()
+            if self.model is None:
+                try:
+                    self.model = Model()
+                except (KeyError, ValueError):
+                    if not os.getenv("LLM_MODEL", "").strip():
+                        message = ("Set LLM_MODEL in .env to an installed model tag, then restart "
+                                   "the backend. To test without a model, enter /inspect .")
+                    else:
+                        message = ("Check LLM_BASE_URL in .env. Use HTTP for localhost or HTTPS "
+                                   "for a remote provider, then restart the backend.")
+                    self.transition("FAILED", category="ModelConfiguration", message=message)
+                    return
             for step in range(LIMIT):
                 self.live["step"] = step+1
                 try:
