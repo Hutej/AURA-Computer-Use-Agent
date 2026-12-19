@@ -1,4 +1,5 @@
 import json
+import re
 import os
 import threading
 import time
@@ -61,6 +62,41 @@ class Limit(Exception):
 
 class VerificationFailed(Exception):
     pass
+
+
+class ExactFileGoal:
+    """Resolve explicit literal text requests from measured file state."""
+
+    pattern = re.compile(
+        r'(?:please\s+)?create\s+(?:a\s+)?(?:text\s+)?file\s+(?:named|called)\s+'
+        r'(?P<path>[\w./-]+\.(?:txt|md|csv|json))\s+containing\s+exactly\s+'
+        r'(?:"(?P<quoted>[^"\r\n]*)"|(?P<literal>[\w -]+?))'
+        r'\s+and\s+verify\s+(?:its|the)\s+contents[.!]?', re.IGNORECASE)
+
+    def __init__(self, match):
+        self.path = match["path"]
+        self.value = match["literal"] if match["quoted"] is None else match["quoted"]
+        self.goal = Condition(adapter="files", path=self.path, field="digest",
+                              expected=digest(self.value))
+
+    def plan(self, context):
+        history = json.loads(context)["history"]
+        observed = next((item["observation"] for item in reversed(history)
+                         if item.get("observation", {}).get("adapter") == "files"
+                         and item["observation"]["state"]["path"] == self.path), None)
+        action = None
+        if observed is None:
+            action = Action(adapter="files", op="observe", path=self.path)
+        elif not observed["state"]["exists"]:
+            action = Action(adapter="files", op="write", path=self.path, value=self.value)
+        elif observed["state"].get("digest") != self.goal.expected:
+            raise FileExistsError()
+        return Plan(objective="Create and verify exact UTF-8 file content",
+                    constraints=["Preserve existing files"], goals=[self.goal],
+                    steps=["Check file state", "Create if absent", "Verify exact bytes"],
+                    observation_id=observed["id"] if observed else "",
+                    action=action, finish=action is None,
+                    answer=f"Verified the exact contents of {self.path}." if not action else "")
 
 
 TRANSITIONS = {
@@ -310,6 +346,10 @@ class Agent:
                 from .planner import Inspect
                 self.model = Inspect(self.instruction)
             if self.model is None:
+                match = ExactFileGoal.pattern.fullmatch(self.instruction.strip())
+                if match:
+                    self.model = ExactFileGoal(match)
+            if self.model is None:
                 try:
                     self.model = Model()
                 except (KeyError, ValueError):
@@ -326,6 +366,11 @@ class Agent:
                 try:
                     if self.turn():
                         return
+                except FileExistsError:
+                    self.transition("FAILED", category="FileExistsError",
+                                    message="Destination already exists. AURA preserved it. "
+                                            "Check its contents or choose a new filename.")
+                    return
                 except (Denied, PermissionError, Cancelled, Limit):
                     raise
                 except Exception as error:
@@ -356,7 +401,11 @@ class Agent:
         except Cancelled:
             self.transition("CANCELLED")
         except Exception as error:
-            self.transition("FAILED", category=type(error).__name__)
+            detail = {}
+            if isinstance(error, VerificationFailed):
+                detail["failed_checks"] = [check for check in self.live.get("verification", [])
+                                           if not check["passed"]]
+            self.transition("FAILED", category=type(error).__name__, **detail)
         finally:
             for provider in self.providers.values():
                 try:
