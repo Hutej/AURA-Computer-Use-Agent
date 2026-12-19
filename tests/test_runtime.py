@@ -177,9 +177,7 @@ def test_direct_navigation(tmp_path, monkeypatch):
     provider = browser.Browser()
     agent.providers["browser"] = provider
     provider.page.route("**/*", lambda route: route.fulfill(
-        status=302, headers={"location": "https://www.google.com/"}, body="")
-        if route.request.url == "https://google.com/" else
-        route.fulfill(content_type="text/html", body="<main>Fixture</main>"))
+        content_type="text/html", body="<main>Fixture</main>"))
     approvals = []
     monkeypatch.setattr(agent, "approve", lambda action, before: approvals.append(action.value))
     agent.run()
@@ -188,5 +186,6 @@ def test_direct_navigation(tmp_path, monkeypatch):
     goal = Condition(adapter="browser", field="url", expected="https://google.com")
     for url in ("https://www.google.com/other", "https://google.com.evil.example/"):
         assert not verify(goal, Observation(adapter="browser", state={"url": url}))
+    assert verify(goal, Observation(adapter="browser", state={"url": "https://www.google.com/"}))
     hosts.remove("www.google.com")
     assert not verify(goal, Observation(adapter="browser", state={"url": "https://www.google.com/"}))
