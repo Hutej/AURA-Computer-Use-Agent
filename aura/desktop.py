@@ -1,5 +1,6 @@
 import ctypes
 import os
+import re
 import time
 from pathlib import Path
 import subprocess
@@ -37,13 +38,60 @@ def app_name(target):
     return name if name.endswith(".exe") else name + ".exe"
 
 
-def launcher(exe):
-    exe = app_name(exe)
+_start_apps = None
+
+
+def start_apps():
+    """Every app in the Start menu as {name: AppID}, read once (about a second). Covers Store apps too."""
+    global _start_apps
+    if _start_apps is None:
+        import json
+        try:
+            out = subprocess.run(["powershell", "-NoProfile", "-Command",
+                                  "Get-StartApps | Select-Object Name, AppID | ConvertTo-Json -Compress"],
+                                 capture_output=True, text=True, timeout=20, creationflags=0x08000000).stdout
+            rows = json.loads(out or "[]")
+            _start_apps = {r["Name"].lower(): r["AppID"] for r in (rows if isinstance(rows, list) else [rows])}
+        except (OSError, ValueError, subprocess.SubprocessError):
+            _start_apps = {}
+    return _start_apps
+
+
+def app_path(exe):
+    """Windows' own registry of installed programs (how Win+R finds chrome.exe, winword.exe...)."""
+    import winreg
+    for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        try:
+            with winreg.OpenKey(root, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths" + "\\" + exe) as key:
+                path = winreg.QueryValue(key, None).strip('"')
+                if path and Path(path).exists():
+                    return path
+        except OSError:
+            continue
+    return None
+
+
+def launcher(target):
+    """The command that opens an app given as an exe name ("chrome.exe") or a Start menu name
+    ("Google Chrome", "Spotify"). Returns None when nothing installed matches."""
+    exe = app_name(target)
     if exe in LAUNCH:
-        return str(Path(os.environ["SystemRoot"]) / LAUNCH[exe])
-    if "*" in APPS:
-        import shutil
-        return shutil.which(exe)  # shortcut: PATH and System32 only; Start-menu apps need their exe name on PATH
+        return [str(Path(os.environ["SystemRoot"]) / LAUNCH[exe])]
+    if "*" not in APPS:
+        return None
+    import shutil
+    found = shutil.which(exe) or app_path(exe)
+    if found:
+        return [found]
+    # Start menu: exact name first, then the shortest name containing the words ("chrome" -> "Google Chrome").
+    want = target.strip().lower().removesuffix(".exe")
+    apps = start_apps()
+    # Then the longest name inside the request ("windows settings" -> "Settings").
+    name = want if want in apps else min((n for n in apps if want and want in n), key=len, default=None) or max(
+        (n for n in apps if len(n) > 2 and re.search(r"\b" + re.escape(n) + r"\b", want)), key=len, default=None)
+    if name:
+        return ["explorer.exe", "shell:AppsFolder\\" + apps[name]]
+    return None
 
 
 def glide_click(x, y, clicks=1):
@@ -179,10 +227,10 @@ class Desktop:
         if a.op == "observe":
             return
         if a.op == "open":
-            exe = launcher(a.target) if permitted(app_name(a.target)) else None
-            if not exe:
-                raise Denied()
-            subprocess.Popen([exe], env=child_environment())
+            command = launcher(a.target) if permitted(app_name(a.target)) else None
+            if not command:
+                raise Denied(f"no installed app matches {a.target!r}")
+            subprocess.Popen(command, env=child_environment())
             return
         if a.op == "focus":
             if a.target not in [x["id"] for x in before.state["windows"]]:

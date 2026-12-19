@@ -202,6 +202,52 @@ class NotepadGoal:
                             else "Opened Notepad.") if action is None else "")
 
 
+class OpenAppGoal:
+    """'open chrome', 'can you open google chrome for me': launch the app without a language model,
+    then finish once a window whose title names it appears."""
+
+    pattern = re.compile(
+        r"(?:please\s+|hey\s+)?(?:can|could|would)?\s*(?:you\s+)?(?:please\s+)?(?:open|launch|start|run)\s+"
+        r"(?:up\s+)?(?:the\s+|my\s+)?(?P<app>[\w .+&'-]+?)(?:\s+app(?:lication)?)?(?:\s+for\s+me)?(?:\s+please)?\s*[.!?]*", re.I)
+
+    def __init__(self, app):
+        self.app = app.strip()
+        self.word = self.app.lower().removesuffix(".exe").split()[-1]
+        self.goal = Condition(adapter="desktop", field="contains", expected=self.word)
+        self.waits = 0
+
+    @classmethod
+    def match(cls, instruction):
+        m = cls.pattern.fullmatch(instruction.strip())
+        app = m and m["app"].strip()
+        if not app or re.search(r"\b(and|then|type|write|search|click)\b|https?:|/", app, re.I):
+            return None
+        from .desktop import launcher
+        return cls(app) if launcher(app) else None
+
+    def plan(self, context):
+        history = json.loads(context)["history"]
+        seen = next((e["observation"] for e in reversed(history)
+                     if (e.get("observation") or {}).get("adapter") == "desktop"), None)
+        opened = any(e.get("executed") == "open" for e in history)
+        done = seen is not None and opened and any(
+            self.word in w.get("title", "").lower() for w in seen["state"].get("windows", []))
+        action, bound = None, ""
+        if seen is None:
+            action = Action(adapter="desktop", op="observe")
+        elif not opened:
+            action, bound = Action(adapter="desktop", op="open", target=self.app,
+                                   checks=[Condition(adapter="desktop", field="changed")]), seen["id"]
+        elif not done and self.waits < 4:
+            self.waits += 1          # apps like Word take a few seconds to show a window
+            time.sleep(1.5)
+            action = Action(adapter="desktop", op="observe")
+        return Plan(objective=f"Open {self.app}", constraints=["Only launch the app"],
+                    steps=["Inspect the desktop", f"Open {self.app}", "Wait for its window"], goals=[self.goal],
+                    observation_id=bound, action=action, finish=action is None,
+                    answer=f"Opened {self.app}." if action is None else "")
+
+
 TRANSITIONS = {
     "IDLE": {"OBSERVING"},
     "OBSERVING": {"PLANNING", "VERIFYING"},
@@ -535,8 +581,12 @@ class Agent:
         self.transition("VERIFYING")
         self.check(checks, before)
         self.checkpoint["verified"] = bool(checks)
-        # Not after open: "open X and click Y" would stop at the open when a goal only names the app.
-        if a.consequential and a.op != "open" and isinstance(self.model, Model) and self.goals and self.goals_met():
+        # After open only when opening is the whole task: "open X and click Y" would otherwise stop at
+        # the open, while "can you open chrome" should stop there (small models re-open it in a loop).
+        only_open = re.fullmatch(r"(?:please\s+|can you\s+|could you\s+)?(?:open|launch|start)\b(?:(?!\band\b|\bthen\b|[,;]).)*",
+                                 self.instruction.strip().lower().rstrip(" .?!"))
+        if (a.consequential and (a.op != "open" or only_open) and isinstance(self.model, Model)
+                and self.goals and self.goals_met()):
             # Every original goal already holds on fresh observations: finish here instead of
             # asking the planner again (small models tend to repeat a write that already succeeded).
             self.live["answer"] = plan.answer or (
@@ -571,6 +621,8 @@ class Agent:
                 notepad = NotepadGoal.pattern.fullmatch(self.instruction.strip())
                 if notepad and "desktop" in capabilities() and permitted("notepad.exe"):
                     self.model = NotepadGoal(notepad)
+                elif self.model is None and "desktop" in capabilities() and "*" in APPS:
+                    self.model = OpenAppGoal.match(self.instruction)
             if self.model is None:
                 try:
                     self.model = Model()
@@ -642,6 +694,8 @@ class Agent:
                 detail["reason"] = str(error) or "execution_budget"
             if isinstance(error, Stale):
                 detail["reason"] = str(error) or "target_or_evidence_changed"
+            if isinstance(error, Denied) and str(error):
+                detail["reason"] = str(error)
             if isinstance(error, VerificationFailed):
                 detail["failed_checks"] = [check for check in self.live.get("verification", [])
                                            if not check["passed"]]
