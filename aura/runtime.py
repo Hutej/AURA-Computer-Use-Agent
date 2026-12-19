@@ -78,6 +78,10 @@ class VerificationFailed(Exception):
     pass
 
 
+class ChromeUnavailable(Exception):
+    pass
+
+
 class NavigationGoal:
     pattern = re.compile(
         r"(?:(?:please\s+)?(?:open|visit|browse(?:\s+to)?|go\s+to|navigate\s+to)\s+)?"
@@ -171,6 +175,7 @@ class Agent:
         self.live = {}
         self.history = []
         self.providers = {}
+        self.show_chrome = False
         self.last = {}
         self.goals = []
         self.attempts = Counter()
@@ -216,7 +221,13 @@ class Agent:
             if adapter == "desktop":
                 self.providers[adapter] = Desktop(self.provider("files"))
             elif adapter == "browser":
-                self.providers[adapter] = Browser()
+                if self.show_chrome and isinstance(self.model, NavigationGoal):
+                    try:
+                        self.providers[adapter] = Browser(visible_chrome=True)
+                    except Exception as error:
+                        raise ChromeUnavailable() from error
+                else:
+                    self.providers[adapter] = Browser()
             else:
                 self.providers[adapter] = Files(os.environ["AURA_ROOT"])
         return self.providers[adapter]
@@ -326,7 +337,14 @@ class Agent:
             self.transition("VERIFYING", final=True)
             self.check(self.goals)
             self.guard()
-            self.live["answer"] = plan.answer
+            if self.show_chrome and isinstance(self.model, NavigationGoal):
+                self.providers["browser"].show_window()
+                self.guard()
+                self.live["answer"] = ("Opened and verified the page in Google Chrome. "
+                                       "The window stays open until you close it, start another "
+                                       "task or stop the backend.")
+            else:
+                self.live["answer"] = plan.answer
             self.transition("COMPLETED", verified=len(self.goals))
             return True
         a = plan.action
@@ -453,6 +471,11 @@ class Agent:
                 try:
                     if self.turn():
                         return
+                except ChromeUnavailable:
+                    self.transition("FAILED", category="ChromeUnavailable",
+                                    message="AURA could not launch Google Chrome. Check that Chrome "
+                                            "is installed and the backend runs in your desktop session.")
+                    return
                 except FileExistsError:
                     self.transition("FAILED", category="FileExistsError",
                                     message="Destination already exists. AURA preserved it. "
@@ -503,6 +526,11 @@ class Agent:
                                            if not check["passed"]]
             self.transition("FAILED", category=type(error).__name__, **detail)
         finally:
+            if self.show_chrome and self.state == "COMPLETED" and isinstance(self.model, NavigationGoal):
+                try:
+                    self.providers["browser"].keep_open(self.stop)
+                except Exception as error:
+                    record(self.id, self.state, dict(window_closed=type(error).__name__))
             for provider in self.providers.values():
                 try:
                     provider.close()
