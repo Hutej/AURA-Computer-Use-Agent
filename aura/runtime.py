@@ -56,6 +56,16 @@ class Cancelled(Exception):
     pass
 
 
+def browser_failure(error):
+    # Keep request URLs, headers and page content out of the persistent log.
+    code = re.search(r"net::(ERR_[A-Z0-9_]+)", str(error))
+    if code:
+        return code.group(1)
+    if type(error).__name__ == "TimeoutError":
+        return "browser_timeout"
+    return "browser_request_failed"
+
+
 class Limit(Exception):
     pass
 
@@ -160,6 +170,7 @@ class Agent:
         self.last = {}
         self.goals = []
         self.attempts = Counter()
+        self.last_browser_error = None
         self.sent = set()
         self.checkpoint = {}
         self.resume = resume
@@ -341,8 +352,10 @@ class Agent:
                 raise Stale("state_changed")
         signature = digest(repr((key, a.op, a.target, a.value, before.fingerprint)))
         self.attempts[signature] += 1
-        if self.attempts[signature] > 2 or signature in self.sent:
-            raise Limit()
+        if signature in self.sent:
+            raise Limit("already_dispatched")
+        if self.attempts[signature] > 2:
+            raise Limit("repeated_action")
         checks = required(a, before)
         if a.consequential:
             self.approve(a, before)
@@ -364,7 +377,20 @@ class Agent:
             record(self.id, self.state, dict(dispatch=a.op), dict(self.checkpoint, sent=sorted(self.sent)))
             self.checkpoint["sent"] = sorted(self.sent)
         self.guard()
-        result = provider.execute(a, before)
+        try:
+            result = provider.execute(a, before)
+        except Exception as error:
+            if (a.adapter == "browser" and a.op == "navigate"
+                    and type(error).__module__.startswith("playwright.")):
+                self.last_browser_error = browser_failure(error)
+                if self.attempts[signature] >= 2:
+                    self.transition("FAILED", category="NavigationFailed",
+                                    reason=self.last_browser_error, attempts=self.attempts[signature])
+                    return True
+                # Only a failed explicit navigation gets a fresh approval opportunity.
+                # Keep the persisted dispatch marker for crash/resume protection.
+                self.sent.discard(signature)
+            raise
         self.live["executed"] = a.model_dump()
         self.history.append(dict(executed=a.op))
         if isinstance(result, bytes):
@@ -445,7 +471,8 @@ class Agent:
                     if retries > RETRIES:
                         raise
                     category = type(error).__name__
-                    self.transition("RECOVERING", category=category, attempt=retries)
+                    self.transition("RECOVERING", category=category, attempt=retries,
+                                    browser_error=self.last_browser_error)
                     self.history.append(dict(error=category, instruction="reinspect and revise"))
                     if "playwright" in type(error).__module__ and "browser" in self.providers:
                         self.history = [entry for entry in self.history
@@ -459,6 +486,10 @@ class Agent:
             self.transition("CANCELLED")
         except Exception as error:
             detail = {}
+            if self.last_browser_error:
+                detail["browser_error"] = self.last_browser_error
+            if isinstance(error, Limit):
+                detail["reason"] = str(error) or "execution_budget"
             if isinstance(error, Stale):
                 detail["reason"] = str(error) or "target_or_evidence_changed"
             if isinstance(error, VerificationFailed):
