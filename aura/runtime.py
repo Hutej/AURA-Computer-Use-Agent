@@ -325,9 +325,20 @@ class Agent:
         if a.adapter == "desktop" and a.op not in ("observe", "focus", "open") and not a.path:
             raise Denied("explicit window required")
         before = self.observe(*key, risk=.9 if a.consequential else .2, reuse=a.op == "read")
-        if a.consequential and (not previous or previous.id != plan.observation_id or
-                                previous.fingerprint != before.fingerprint):
-            raise Stale()
+        if a.adapter == "browser" and a.op == "navigate":
+            if not allowed(a.value):
+                raise Denied("blocked origin")
+            # Absolute navigation targets an approved URL. Bind it to the live
+            # page presented for review, without asking a model to copy a UUID.
+            if previous and previous.fingerprint != before.fingerprint:
+                raise Stale("page_changed")
+            plan.observation_id = before.id
+            self.live["plan"] = plan.model_dump()
+        elif a.consequential:
+            if not previous or previous.id != plan.observation_id:
+                raise Stale("observation_mismatch")
+            if previous.fingerprint != before.fingerprint:
+                raise Stale("state_changed")
         signature = digest(repr((key, a.op, a.target, a.value, before.fingerprint)))
         self.attempts[signature] += 1
         if self.attempts[signature] > 2 or signature in self.sent:
@@ -337,8 +348,7 @@ class Agent:
             self.approve(a, before)
             fresh = self.observe(*key, risk=.9)
             if fresh.fingerprint != before.fingerprint:
-                raise Stale()
-            self.sent.add(signature)
+                raise Stale("changed_during_approval")
         self.checkpoint = dict(sent=sorted(self.sent), last=a.op, adapter=a.adapter,
                                observation=before.id, verified=False)
         self.transition("EXECUTING", adapter=a.adapter, op=a.op)
@@ -349,7 +359,10 @@ class Agent:
                 self.remember(latest, a.path, .9)
                 self.last[key] = latest
                 self.history.append(dict(observation=latest.model_dump()))
-                raise Stale()
+                raise Stale("changed_before_dispatch")
+            self.sent.add(signature)
+            record(self.id, self.state, dict(dispatch=a.op), dict(self.checkpoint, sent=sorted(self.sent)))
+            self.checkpoint["sent"] = sorted(self.sent)
         self.guard()
         result = provider.execute(a, before)
         self.live["executed"] = a.model_dump()
@@ -435,6 +448,8 @@ class Agent:
                     self.transition("RECOVERING", category=category, attempt=retries)
                     self.history.append(dict(error=category, instruction="reinspect and revise"))
                     if "playwright" in type(error).__module__ and "browser" in self.providers:
+                        self.history = [entry for entry in self.history
+                                        if entry.get("observation", {}).get("adapter") != "browser"]
                         self.providers.pop("browser").close()
                         self.last = {k:v for k,v in self.last.items() if k[0] != "browser"}
                     self.stop.wait(.3)
@@ -444,6 +459,8 @@ class Agent:
             self.transition("CANCELLED")
         except Exception as error:
             detail = {}
+            if isinstance(error, Stale):
+                detail["reason"] = str(error) or "target_or_evidence_changed"
             if isinstance(error, VerificationFailed):
                 detail["failed_checks"] = [check for check in self.live.get("verification", [])
                                            if not check["passed"]]
