@@ -1,4 +1,5 @@
 import os
+import time
 from urllib.parse import urlsplit, urljoin
 from .process import child_environment
 from .contracts import Observation, Denied, Stale
@@ -18,7 +19,12 @@ class Browser:
         from playwright.sync_api import sync_playwright
         self.driver = sync_playwright().start()
         try:
-            self.browser = self.driver.chromium.launch(env=child_environment(), headless=os.getenv("HEADLESS", "1") == "1")
+            proxy = os.getenv("BROWSER_PROXY") or os.getenv("HTTPS_PROXY")
+            self.browser = self.driver.chromium.launch(
+                env=child_environment(), headless=os.getenv("HEADLESS", "1") == "1",
+                proxy={"server": proxy} if proxy else None)
+            self.navigating = False
+            self.failure = None
             self.context = self.browser.new_context(accept_downloads=False, service_workers="block")
             self.context.set_default_timeout(5000)
             self.context.route("**/*", self.route)
@@ -29,15 +35,26 @@ class Browser:
             self.driver.stop()
             raise
 
-    @staticmethod
-    def route(route):
+    def route(self, route):
+        from playwright.sync_api import Error
         request = route.request
         if not allowed(request.url):
             return route.abort()
-        response = route.fetch(max_redirects=0, timeout=12000)
+        try:
+            response = route.fetch(max_redirects=0, timeout=20000)
+        except Error as error:
+            if request.is_navigation_request() and request.frame == self.page.main_frame:
+                self.failure = error
+            return route.abort("failed")
         location = response.headers.get("location")
         if location and not allowed(urljoin(request.url, location)):
             return route.abort()
+        if (location and response.status in (301, 302, 303, 307, 308)
+                and request.is_navigation_request() and request.method == "GET"
+                and request.frame == self.page.main_frame and self.navigating):
+            # Playwright routes only the first request of a redirect chain.
+            self.redirect = urljoin(request.url, location)
+            return route.fulfill(status=200, content_type="text/html", body="<body></body>")
         return route.fulfill(response=response)
 
     def observe(self, path=""):
@@ -64,9 +81,30 @@ class Browser:
         if a.op == "navigate":
             if not allowed(a.value):
                 raise Denied("blocked origin")
-            response = p.goto(a.value, wait_until="domcontentloaded", timeout=15000)
+            from playwright.sync_api import Error
+            self.failure = None
+            try:
+                self.navigating = True
+                destination = a.value
+                deadline = time.monotonic() + 30
+                for _ in range(8):
+                    self.redirect = None
+                    remaining = max(1, int((deadline - time.monotonic()) * 1000))
+                    response = p.goto(destination, wait_until="commit", timeout=remaining)
+                    if self.redirect is None:
+                        break
+                    destination = self.redirect
+                else:
+                    raise Denied("redirect limit")
+            except Error:
+                if self.failure:
+                    raise self.failure from None
+                raise
+            finally:
+                self.navigating = False
             if response and response.status >= 400:
                 raise RuntimeError("HTTP failure")
+            p.locator("body").wait_for(state="attached", timeout=10000)
         elif a.op == "tab":
             self.page = self.context.new_page()
         elif a.op == "switch":
