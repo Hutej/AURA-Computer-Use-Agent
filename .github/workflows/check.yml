@@ -25,6 +25,10 @@ jobs:
       - run: alembic upgrade head
       - run: playwright install chromium --only-shell
       - run: python -m pytest -q
+      - name: Verify visible Google Chrome window lifecycle
+        run: xvfb-run -a python -m pytest -q tests/test_runtime.py::test_visible_chrome_survives_completion
+        env:
+          AURA_VISIBLE_TEST: '1'
       - run: python -m aura.evaluate
       - uses: actions/upload-artifact@v4
         with:
