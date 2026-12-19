@@ -4,6 +4,9 @@ import threading
 import time
 from pathlib import Path
 from collections import Counter
+from pydantic import ValidationError
+from .contracts import Action, Condition
+from .planner import Plan
 from . import aimc
 from .browser import Browser, HOSTS
 from .contracts import OPS, Denied, Stale
@@ -13,6 +16,39 @@ from .files import Files
 from .planner import Model
 from .verify import required, verify
 from .vision import regions
+
+
+def plan_feedback(error):
+    fields = set(Plan.model_fields) | set(Action.model_fields) | set(Condition.model_fields)
+    hints = {
+        "json_invalid": "Return one complete JSON object without Markdown.",
+        "extra_forbidden": "Remove fields outside the supplied schema.",
+        "missing": "Include this required field.",
+        "string_type": "Use a string.",
+        "list_type": "Use a JSON array.",
+        "literal_error": "Choose an allowed schema value.",
+    }
+    issues = []
+    for item in error.errors(include_input=False, include_url=False)[:6]:
+        path = ".".join(str(part) if isinstance(part, int) or part in fields else "unknown"
+                        for part in item["loc"]) or "plan"
+        kind = item["type"]
+        hint = hints.get(kind, "Follow the supplied schema.")
+        if kind == "value_error":
+            # Custom validators can include raw model text in conversion errors.
+            reason = str(item.get("ctx", {}).get("error", ""))
+            if reason == "need action xor finish and stable goals":
+                hint = ("Use finish=false with one action or finish=true with action=null. "
+                        "Use stable goals and reserve changed for action checks.")
+            elif reason.startswith("invalid literal for int"):
+                hint = "Use a signed integer string for scroll."
+            elif reason in {"filesystem condition required", "missing comparison", "missing control",
+                            "unsupported capability", "target required", "value required",
+                            "path required", "no browser path", "scroll out of bounds",
+                            "expected result required", "check the affected adapter"}:
+                hint = reason
+        issues.append(dict(field=path, code=kind, correction=hint))
+    return issues
 
 
 class Cancelled(Exception):
@@ -294,6 +330,18 @@ class Agent:
                     raise
                 except Exception as error:
                     retries += 1
+                    if isinstance(error, ValidationError) and self.state == "PLANNING":
+                        issues = plan_feedback(error)
+                        detail = dict(category="ValidationError", issues=issues,
+                                      message="The model returned an invalid plan.", attempt=retries)
+                        if retries > RETRIES or step + 1 >= LIMIT:
+                            self.transition("FAILED", **detail)
+                            return
+                        self.transition("RECOVERING", **detail)
+                        self.history.append(dict(plan_errors=issues,
+                                                 instruction="Correct these fields and return a complete plan."))
+                        self.transition("OBSERVING")
+                        continue
                     if retries > RETRIES:
                         raise
                     category = type(error).__name__
