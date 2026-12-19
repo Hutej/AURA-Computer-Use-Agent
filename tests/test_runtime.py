@@ -277,3 +277,42 @@ def test_failed_navigation_retry(tmp_path, monkeypatch, recover):
         assert agent.state == "FAILED"
         assert agent.live["detail"]["category"] == "NavigationFailed"
         assert agent.live["detail"]["reason"] == "ERR_CONNECTION_FAILED"
+
+
+@pytest.mark.skipif(not os.getenv("AURA_BROWSER_TEST"), reason="needs Chromium")
+def test_routed_browser_navigation(monkeypatch):
+    from types import SimpleNamespace
+    from playwright.sync_api import Error, Route
+    from aura import browser
+    from aura.contracts import Action
+    from aura.runtime import browser_failure
+    monkeypatch.setattr(browser, "HOSTS", {"example.org", "www.example.org"})
+    provider = browser.Browser()
+    calls = []
+
+    def fetch(route, **options):
+        calls.append(route.request.url)
+        if route.request.url == "https://example.org/":
+            return SimpleNamespace(status=301, headers={"location": "https://www.example.org/"})
+        raise Error("connect ENETUNREACH")
+
+    monkeypatch.setattr(Route, "fetch", fetch)
+    pending = []
+    provider.page.route("**/slow.js", lambda route: pending.append(route))
+    provider.page.route("https://www.example.org/", lambda route: route.fulfill(
+        content_type="text/html", body='<body>Ready<script src="/slow.js"></script></body>'))
+    try:
+        action = Action(adapter="browser", op="navigate", value="https://example.org")
+        provider.execute(action, provider.observe())
+        observed = provider.observe()
+        assert observed.state["url"] == "https://www.example.org/"
+        assert "Ready" in observed.state["text"]
+        assert pending
+        pending.pop().abort()
+        with pytest.raises(Error) as error:
+            provider.execute(Action(adapter="browser", op="navigate",
+                                    value="https://example.org/unreachable"), observed)
+        assert browser_failure(error.value) == "ENETUNREACH"
+        assert calls[0] == "https://example.org/"
+    finally:
+        provider.close()
