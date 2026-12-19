@@ -50,12 +50,16 @@ class Start(Strict):
 def start(body: Start):
     global active, future
     with lock:
-        if future and not future.done():
+        if future and not future.done() and active.state != "COMPLETED":
             raise HTTPException(409, "busy")
         try:
-            active = Agent(body.instruction, resume=body.resume)
+            upcoming = Agent(body.instruction, resume=body.resume)
         except Exception:
             raise HTTPException(400, "check database or resume instruction") from None
+        if active:
+            active.stop.set()
+        active = upcoming
+        active.show_chrome = os.getenv("OPEN_IN_CHROME", "1" if os.name == "nt" else "0") == "1"
         future = worker.submit(active.run)
         return {"id": active.id}
 
@@ -127,7 +131,7 @@ def versions(subject: str):
 def settings():
     from urllib.parse import urlsplit
     base = urlsplit(os.getenv("LLM_BASE_URL", "http://localhost:11434"))
-    return dict(modelHost=base.hostname, headless=os.getenv("HEADLESS","1") == "1",
+    return dict(modelHost=base.hostname, openInChrome=os.getenv("OPEN_IN_CHROME", "1" if os.name == "nt" else "0") == "1", headless=os.getenv("HEADLESS","1") == "1",
                 ocr=os.getenv("OCR") == "1", provider=os.getenv("LLM_PROVIDER", "ollama"), model=os.getenv("LLM_MODEL"),
                 root=os.getenv("AURA_ROOT"), apps=sorted(APPS), hosts=sorted(HOSTS),
                 capabilities=capabilities(), steps=LIMIT, seconds=SECONDS, retries=RETRIES,
