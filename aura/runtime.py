@@ -38,7 +38,7 @@ def plan_feedback(error):
             # Custom validators can include raw model text in conversion errors.
             reason = str(item.get("ctx", {}).get("error", ""))
             if reason == "need action xor finish and stable goals":
-                hint = ("Use finish=false with one action or finish=true with action=null. "
+                hint = ("Return one action object or action=null for completion. "
                         "Use stable goals and reserve changed for action checks.")
             elif reason.startswith("invalid literal for int"):
                 hint = "Use a signed integer string for scroll."
