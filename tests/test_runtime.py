@@ -316,3 +316,43 @@ def test_routed_browser_navigation(monkeypatch):
         assert calls[0] == "https://example.org/"
     finally:
         provider.close()
+
+
+@pytest.mark.skipif(os.getenv("AURA_VISIBLE_TEST") != "1", reason="requires visible Chrome")
+def test_visible_chrome_survives_completion(tmp_path, monkeypatch):
+    from aura import runtime, browser
+    monkeypatch.setenv("AURA_ROOT", str(tmp_path))
+    hosts = {"example.org"}
+    monkeypatch.setattr(browser, "HOSTS", hosts)
+    monkeypatch.setattr(runtime, "HOSTS", hosts)
+    agent = Agent("Open https://example.org/")
+    agent.show_chrome = True
+    monkeypatch.setattr(agent, "approve", lambda action, before: None)
+    evidence = []
+
+    class LocalChrome(browser.Browser):
+        def __init__(self, *, visible_chrome):
+            assert visible_chrome
+            super().__init__(visible_chrome=visible_chrome)
+            self.page.route("**/*", lambda route: route.fulfill(
+                content_type="text/html", body="<title>Visible test</title><main>Ready</main>"))
+
+        def keep_open(self, stop):
+            self.page.wait_for_timeout(400)
+            evidence.append((agent.state, self.page.title(),
+                             self.page.evaluate("document.visibilityState")))
+            timer = threading.Timer(.5, stop.set)
+            timer.start()
+            try:
+                super().keep_open(stop)
+                evidence.append(stop.is_set())
+            finally:
+                timer.cancel()
+
+        def close(self):
+            super().close()
+            evidence.append(self.browser.is_connected())
+
+    monkeypatch.setattr(runtime, "Browser", LocalChrome)
+    agent.run()
+    assert evidence == [("COMPLETED", "Visible test", "visible"), True, False], agent.live["detail"]
