@@ -170,6 +170,7 @@ class Agent:
         self.last = {}
         self.goals = []
         self.attempts = Counter()
+        self.retry_navigation = None
         self.last_browser_error = None
         self.sent = set()
         self.checkpoint = {}
@@ -352,7 +353,7 @@ class Agent:
                 raise Stale("state_changed")
         signature = digest(repr((key, a.op, a.target, a.value, before.fingerprint)))
         self.attempts[signature] += 1
-        if signature in self.sent:
+        if signature in self.sent and signature != self.retry_navigation:
             raise Limit("already_dispatched")
         if self.attempts[signature] > 2:
             raise Limit("repeated_action")
@@ -373,6 +374,7 @@ class Agent:
                 self.last[key] = latest
                 self.history.append(dict(observation=latest.model_dump()))
                 raise Stale("changed_before_dispatch")
+            self.retry_navigation = None
             self.sent.add(signature)
             record(self.id, self.state, dict(dispatch=a.op), dict(self.checkpoint, sent=sorted(self.sent)))
             self.checkpoint["sent"] = sorted(self.sent)
@@ -389,7 +391,7 @@ class Agent:
                     return True
                 # Only a failed explicit navigation gets a fresh approval opportunity.
                 # Keep the persisted dispatch marker for crash/resume protection.
-                self.sent.discard(signature)
+                self.retry_navigation = signature
             raise
         self.live["executed"] = a.model_dump()
         self.history.append(dict(executed=a.op))
