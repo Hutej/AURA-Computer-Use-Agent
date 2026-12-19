@@ -109,3 +109,24 @@ def test_exact_file_plan(tmp_path, monkeypatch):
     assert agent.state == "COMPLETED"
     assert (tmp_path / "hello.txt").read_bytes() == b"Hello"
     assert agent.live["verification"] == [dict(adapter="files", field="text", passed=True)]
+
+
+@pytest.mark.parametrize("initial", [None, b"Hello", b"Hello\n", b"Other"])
+def test_exact_request_default_runtime(tmp_path, monkeypatch, initial):
+    monkeypatch.setenv("AURA_ROOT", str(tmp_path))
+    monkeypatch.delenv("LLM_MODEL", raising=False)
+    target = tmp_path / "hello.txt"
+    if initial is not None:
+        target.write_bytes(initial)
+    agent = Agent("Create a file named hello.txt containing exactly Hello and verify its contents.")
+    approvals = []
+    monkeypatch.setattr(agent, "approve", lambda action, before: approvals.append(action.op))
+    agent.run()
+    assert approvals == (["write"] if initial is None else [])
+    assert target.read_bytes() == (initial if initial is not None else b"Hello")
+    if initial in (None, b"Hello"):
+        assert agent.state == "COMPLETED"
+        assert agent.live["verification"] == [dict(adapter="files", field="digest", passed=True)]
+    else:
+        assert agent.live["detail"]["category"] == "FileExistsError"
+        assert agent.state == "FAILED"
