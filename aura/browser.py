@@ -15,13 +15,14 @@ def allowed(url):
 
 
 class Browser:
-    def __init__(self):
+    def __init__(self, *, visible_chrome=False):
         from playwright.sync_api import sync_playwright
         self.driver = sync_playwright().start()
         try:
             proxy = os.getenv("BROWSER_PROXY") or os.getenv("HTTPS_PROXY")
             self.browser = self.driver.chromium.launch(
-                env=child_environment(), headless=os.getenv("HEADLESS", "1") == "1",
+                env=child_environment(), channel="chrome" if visible_chrome else None,
+                headless=False if visible_chrome else os.getenv("HEADLESS", "1") == "1",
                 proxy={"server": proxy} if proxy else None)
             self.navigating = False
             self.failure = None
@@ -135,6 +136,29 @@ class Browser:
             p.wait_for_timeout(250)
         elif a.op == "screenshot":
             return p.screenshot(timeout=5000)
+
+    def show_window(self):
+        self.page.bring_to_front()
+        session = self.context.new_cdp_session(self.page)
+        try:
+            window = session.send("Browser.getWindowForTarget")
+            if window["bounds"]["windowState"] == "minimized":
+                session.send("Browser.setWindowBounds", {
+                    "windowId": window["windowId"], "bounds": {"windowState": "normal"}})
+            self.page.bring_to_front()
+            if self.page.evaluate("document.visibilityState") != "visible":
+                raise RuntimeError("Chrome window unavailable")
+        finally:
+            session.detach()
+
+    def keep_open(self, stop):
+        from playwright.sync_api import Error
+        # Pump Playwright events on the owning thread so host checks keep working.
+        while not stop.is_set() and self.browser.is_connected() and self.context.pages:
+            try:
+                self.context.pages[0].wait_for_timeout(200)
+            except Error:
+                break
 
     def close(self):
         try:
