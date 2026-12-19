@@ -78,3 +78,34 @@ def test_invalid_plan_feedback(tmp_path, monkeypatch, repair):
     assert agent.state == ("COMPLETED" if repair else "FAILED")
     if not repair:
         assert agent.live["detail"]["issues"] == issues
+
+
+def test_exact_file_plan(tmp_path, monkeypatch):
+    from aura.planner import parse_response, response_schema
+    schema = response_schema()
+    assert "finish" not in schema["properties"]
+    assert "action" in schema["required"]
+    assert "changed" not in schema["$defs"]["Goal"]["properties"]["field"]["enum"]
+    assert "changed" in schema["$defs"]["Condition"]["properties"]["field"]["enum"]
+    monkeypatch.setenv("AURA_ROOT", str(tmp_path))
+    instruction = "Create a file named hello.txt containing exactly Hello and verify its contents."
+    replies = iter([
+        dict(adapter="files", op="observe", path="hello.txt"),
+        dict(adapter="files", op="write", path="hello.txt", value="Hello"),
+        None,
+    ])
+
+    class Provider:
+        def plan(self, context):
+            data = dict(objective=instruction, constraints=[], steps=[], action=next(replies),
+                        goals=[dict(adapter="files", path="hello.txt", field="text", expected="Hello")])
+            return parse_response(json.dumps(data), context)
+
+    agent = Agent(instruction, Provider())
+    approvals = []
+    monkeypatch.setattr(agent, "approve", lambda action, before: approvals.append(action.op))
+    agent.run()
+    assert approvals == ["write"]
+    assert agent.state == "COMPLETED"
+    assert (tmp_path / "hello.txt").read_bytes() == b"Hello"
+    assert agent.live["verification"] == [dict(adapter="files", field="text", passed=True)]
