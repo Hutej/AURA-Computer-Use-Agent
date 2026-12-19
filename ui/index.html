@@ -1,5 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src data: 'self'; object-src 'none'; base-uri 'none'">
+<!-- style-src allows inline <style>: border-beam renders its keyframes in a <style> element. Scripts stay 'self' only. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src data: 'self'; object-src 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AURA · Computer control</title></head>
 <body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>

@@ -12,7 +12,7 @@ from . import aimc
 from .browser import Browser, HOSTS, allowed
 from .contracts import OPS, Denied, Stale
 from .db import digest, record, uid, engine, runs, tasks
-from .desktop import Desktop, APPS
+from .desktop import Desktop, APPS, permitted
 from .files import Files
 from .planner import Model
 from .verify import required, verify
@@ -140,6 +140,66 @@ class ExactFileGoal:
                     observation_id=observed["id"] if observed else "",
                     action=action, finish=action is None,
                     answer=f"Verified the exact contents of {self.path}." if not action else "")
+
+
+class NotepadGoal:
+    """Open Notepad, and optionally type text into a fresh tab, without a language model."""
+
+    pattern = re.compile(
+        r"(?:please\s+)?open\s+(?:the\s+)?notepad"
+        r"(?:\s+and\s+(?:type|write)\s+(?P<text>.+?))?\s*[.!]?", re.I | re.S)
+
+    def __init__(self, match):
+        text = (match["text"] or "").strip()
+        if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
+            text = text[1:-1]
+        self.text = text
+        self.goal = Condition(adapter="desktop", field="contains", expected="Notepad")
+        self.step = "open"
+        self.issued = None
+        self.window = None
+
+    # Each step advances only once the runtime has executed its action, so a step that was
+    # rejected as stale is issued again instead of being skipped.
+    OP = {"open": "open", "find": "observe", "new-tab": "key", "type": "type"}
+    NEXT = {"open": "find", "find": "new-tab", "new-tab": "type", "type": "done"}
+
+    def plan(self, context):
+        history = json.loads(context)["history"]
+        seen = next((e["observation"] for e in reversed(history)
+                     if e.get("observation", {}).get("adapter") == "desktop"), None)
+        executed = next((e["executed"] for e in reversed(history) if "executed" in e), None)
+        if self.issued == self.step and executed == self.OP.get(self.step) and (self.step != "find" or self.window):
+            self.step = self.NEXT[self.step] if self.text or self.step != "open" else "done"
+            self.issued = None
+        if not self.text and self.step == "find":
+            self.step = "done"
+        changed = [Condition(adapter="desktop", field="changed")]
+        action, bound = None, ""
+        if seen is None:
+            action = Action(adapter="desktop", op="observe")
+        elif self.step == "open":
+            action, bound = Action(adapter="desktop", op="open", target="notepad.exe", checks=changed), seen["id"]
+        elif self.step == "find":
+            s = seen["state"]
+            self.window = s.get("window") if s.get("app") == "notepad.exe" else next(
+                (w["id"] for w in reversed(s.get("windows", [])) if w["app"] == "notepad.exe"), None)
+            # Observe exactly that window so the input below is bound to its own state.
+            action = Action(adapter="desktop", op="observe", path=self.window or "")
+        elif self.step == "new-tab":
+            # A new tab first, so a restored document is never typed into.
+            action, bound = Action(adapter="desktop", op="key", path=self.window, value="ctrl+n",
+                                   checks=[Condition(adapter="desktop", path=self.window, field="changed")]), seen["id"]
+        elif self.step == "type":
+            action, bound = Action(adapter="desktop", op="type", path=self.window, value=self.text), seen["id"]
+        if action is not None and self.step != "done" and seen is not None:
+            self.issued = self.step
+        steps = ["Inspect the desktop", "Open Notepad"] + (["Open a new tab", "Type the text"] if self.text else [])
+        return Plan(objective="Open Notepad" + (" and type the requested text" if self.text else ""),
+                    constraints=["Only Notepad", "New tab before typing"], steps=steps, goals=[self.goal],
+                    observation_id=bound, action=action, finish=action is None,
+                    answer=("Opened Notepad and typed the text into a new tab." if self.text
+                            else "Opened Notepad.") if action is None else "")
 
 
 TRANSITIONS = {
@@ -286,6 +346,11 @@ class Agent:
         return o
 
     def approve(self, a, before):
+        if os.getenv("AUTO_APPROVE") == "1":
+            # "Allow all" mode: the user granted standing permission. The stale-state checks
+            # around this call still run; Stop in the UI and the mouse-to-corner failsafe stay live.
+            record(self.id, self.state, dict(auto_approved=a.op, adapter=a.adapter))
+            return
         self.approved.clear()
         self.live["approval"] = dict(id=uid(), action=a.model_dump(), state=before.state)
         self.transition("WAITING_FOR_APPROVAL", adapter=a.adapter, op=a.op)
@@ -312,6 +377,13 @@ class Agent:
         record(self.id, self.state, dict(verification=results))
         if not all(r["passed"] for r in results):
             raise VerificationFailed()
+
+    def goals_met(self):
+        try:
+            self.check(self.goals)
+            return True
+        except (VerificationFailed, Denied, Stale, PermissionError):
+            return False
 
     def turn(self):
         self.guard()
@@ -359,6 +431,7 @@ class Agent:
         if a.adapter == "desktop" and a.op not in ("observe", "focus", "open") and not a.path:
             raise Denied("explicit window required")
         before = self.observe(*key, risk=.9 if a.consequential else .2, reuse=a.op == "read")
+        launch = a.adapter == "desktop" and a.op == "open"
         if a.adapter == "browser" and a.op == "navigate":
             if not allowed(a.value):
                 raise Denied("blocked origin")
@@ -368,7 +441,15 @@ class Agent:
                 raise Stale("page_changed")
             plan.observation_id = before.id
             self.live["plan"] = plan.model_dump()
+        elif launch:
+            # Launching an app acts on no existing window, so unrelated desktop changes (another
+            # window retitling, the user switching apps) can't make it stale. Bind it to the live view.
+            plan.observation_id = before.id
         elif a.consequential:
+            if a.adapter == "desktop" and previous:
+                # Models copy observation UUIDs badly. For a window, the fingerprint check below
+                # is what proves the state is unchanged, so bind to the latest observation.
+                plan.observation_id = previous.id
             if not previous or previous.id != plan.observation_id:
                 raise Stale("observation_mismatch")
             if previous.fingerprint != before.fingerprint:
@@ -383,7 +464,7 @@ class Agent:
         if a.consequential:
             self.approve(a, before)
             fresh = self.observe(*key, risk=.9)
-            if fresh.fingerprint != before.fingerprint:
+            if fresh.fingerprint != before.fingerprint and not launch:
                 raise Stale("changed_during_approval")
         self.checkpoint = dict(sent=sorted(self.sent), last=a.op, adapter=a.adapter,
                                observation=before.id, verified=False)
@@ -391,7 +472,7 @@ class Agent:
         self.guard()
         if a.consequential:
             latest = provider.observe(a.path)
-            if latest.fingerprint != before.fingerprint:
+            if latest.fingerprint != before.fingerprint and not launch:
                 self.remember(latest, a.path, .9)
                 self.last[key] = latest
                 self.history.append(dict(observation=latest.model_dump()))
@@ -429,6 +510,14 @@ class Agent:
         self.transition("VERIFYING")
         self.check(checks, before)
         self.checkpoint["verified"] = bool(checks)
+        # Not after open: "open X and click Y" would stop at the open when a goal only names the app.
+        if a.consequential and a.op != "open" and isinstance(self.model, Model) and self.goals and self.goals_met():
+            # Every original goal already holds on fresh observations: finish here instead of
+            # asking the planner again (small models tend to repeat a write that already succeeded).
+            self.live["answer"] = plan.answer or (
+                f"Done: {a.op} {a.path or a.target or a.value[:60]}. All {len(self.goals)} goal(s) verified.")
+            self.transition("COMPLETED", verified=len(self.goals))
+            return True
         if a.op == "observe" and previous and previous.fingerprint == before.fingerprint:
             self.history.append(dict(progress="unchanged"))
         return False
@@ -454,6 +543,9 @@ class Agent:
                 match = ExactFileGoal.pattern.fullmatch(self.instruction.strip())
                 if match:
                     self.model = ExactFileGoal(match)
+                notepad = NotepadGoal.pattern.fullmatch(self.instruction.strip())
+                if notepad and "desktop" in capabilities() and permitted("notepad.exe"):
+                    self.model = NotepadGoal(notepad)
             if self.model is None:
                 try:
                     self.model = Model()

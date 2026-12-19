@@ -1,4 +1,5 @@
 import os
+import sys
 import json
 from copy import deepcopy
 from urllib.parse import urlsplit
@@ -18,7 +19,9 @@ files: path relative to configured folder, empty for root. search value=substrin
 write creates UTF8 text. move/copy value=destination. No overwrite.
 browser: navigate value=https URL. switch target=tab index string. fill/select
 target=element id and value=text or option value. desktop open target=exe, focus
-target=window id. Desktop path is the window id for controls. point target=OCR
+target=window id. Desktop path is the window id for controls: the desktop view with
+an empty path lists windows only, so observe path=window id before click/key/type. type value=text typed
+into the focused window at its cursor (use it to write in Notepad). point target=OCR
 region id and value=screen digest. scroll value=signed integer string up to 10.
 click, key, point, open, scroll, tab, close require checks on that adapter.
 element expected matches accessible name. active expected is window id.
@@ -54,6 +57,9 @@ def response_schema():
     return schema
 
 
+CHECKED = ("click", "point", "key", "scroll", "close", "open", "tab")
+
+
 def parse_response(content, context):
     # Validate JSON and all action fields even when a provider ignores the schema.
     try:
@@ -62,6 +68,18 @@ def parse_response(content, context):
         return Plan.model_validate_json(content)
     if isinstance(data, dict) and "action" in data and "finish" not in data:
         data["finish"] = data["action"] is None
+    try:
+        history = json.loads(context).get("history", [])
+    except (ValueError, AttributeError):
+        history = []
+    if isinstance(data, dict):
+        repair(data, history)
+    act = data.get("action") if isinstance(data, dict) else None
+    if (isinstance(act, dict) and act.get("op") in CHECKED and not act.get("checks")
+            and act.get("adapter") in ("files", "browser", "desktop")):
+        # Small models often omit the expected result. The runtime verifies these actions by
+        # comparing the state before and after, so supply that check rather than reject the plan.
+        act["checks"] = [dict(adapter=act["adapter"], field="changed")]
     plan = Plan.model_validate(data)
     action = plan.action
     if action and action.adapter == "files" and action.consequential and not plan.observation_id:
@@ -72,7 +90,78 @@ def parse_response(content, context):
             if observation.get("adapter") == "files" and observation["state"]["path"] == action.path:
                 plan.observation_id = observation["id"]
                 break
+    if action and action.adapter == "desktop" and action.path and action.consequential:
+        # Same for a window: bind to its latest observation instead of trusting a copied UUID.
+        # The runtime still re-observes and compares fingerprints before it acts.
+        window = latest_window(history, action.path)
+        if window:
+            plan.observation_id = window["id"]
     return plan
+
+
+NEEDS_EXPECTED = ("contains", "title", "url", "active", "element", "tab", "digest")
+
+
+def latest_window(history, handle=""):
+    """The newest desktop observation of one window with its controls (any window if handle is empty)."""
+    for entry in reversed(history):
+        o = entry.get("observation") or {}
+        s = o.get("state") or {}
+        if o.get("adapter") == "desktop" and s.get("elements") and (not handle or s.get("window") == handle):
+            return o
+    return None
+
+
+def repair(data, history):
+    """Fix the plan mistakes models make most, instead of rejecting the whole plan.
+    Only shapes are repaired; the runtime still validates and verifies every action."""
+    def clean(conditions, allow_changed):
+        kept = []
+        for g in conditions or []:
+            if not isinstance(g, dict):
+                continue
+            g = dict(g)
+            if g.get("field") in NEEDS_EXPECTED and not g.get("expected") and g.get("target"):
+                g["expected"], g["target"] = g["target"], ""   # value put in the wrong slot
+            if g.get("adapter") == "desktop" and g.get("field") in ("active", "title") and not str(g.get("expected", "")).isdigit():
+                g["field"] = "contains"                        # "active: Calculator" = a window titled Calculator
+            if g.get("field") in NEEDS_EXPECTED and str(g.get("expected", "")).strip().lower() in ("", "exists", "true"):
+                continue                                       # nothing checkable
+            if g.get("field") in ("exists", "missing", "directory") and g.get("adapter") != "files":
+                continue
+            if g.get("field") == "changed" and not allow_changed:
+                continue
+            kept.append(g)
+        return kept
+
+    # No checkable goal left: trust the model's own "done" (the files root always exists).
+    data["goals"] = clean(data.get("goals"), False) or [dict(adapter="files", path="", field="exists")]
+    act = data.get("action")
+    if not isinstance(act, dict):
+        return
+    act["checks"] = clean(act.get("checks"), True)
+    if act.get("adapter") != "desktop" or act.get("op") not in ("click", "type", "key", "fill"):
+        return
+    window = latest_window(history, act.get("path") or "")
+    if not window:
+        return
+    if not act.get("path"):
+        act["path"] = window["state"]["window"]            # "the window I just looked at"
+    if act.get("op") in ("click", "fill"):
+        elements = window["state"]["elements"]
+        target = str(act.get("target", ""))
+        if target:
+            # Models often give the label instead of the id: "7" -> the button named "Seven" or "7".
+            # Names win over ids, since ids are small numbers that a label like "7" collides with.
+            label = target.strip().lower()
+            words = {"0": "zero", "1": "one", "2": "two", "3": "three", "4": "four", "5": "five",
+                     "6": "six", "7": "seven", "8": "eight", "9": "nine"}
+            names = {label, words.get(label, label)}
+            is_id = any(e["id"] == target for e in elements)
+            match = next((e for e in elements if e["name"].strip().lower() in names), None) or (None if is_id else next(
+                (e for e in elements if label in e["name"].lower()), None))
+            if match:
+                act["target"] = match["id"]
 
 
 class LLMProvider(Protocol):
@@ -95,26 +184,45 @@ class Model:
             raise ValueError("remote models require HTTPS")
 
     def plan(self, context):
+        try:
+            return self.ask(context, self.provider, self.name, self.base)
+        except httpx.HTTPError as error:
+            # The primary provider is down or refused the call: use the local fallback if set.
+            fallback = os.getenv("LLM_FALLBACK_MODEL", "").strip()
+            print(f"planner: {self.name} failed ({type(error).__name__}), fallback={fallback or 'none'}", file=sys.stderr)
+            if not fallback:
+                raise
+            return self.ask(context, os.getenv("LLM_FALLBACK_PROVIDER", "ollama"), fallback,
+                            os.getenv("LLM_FALLBACK_BASE_URL", "http://localhost:11434").rstrip("/"))
+
+    def ask(self, context, provider, name, base):
         messages = [dict(role="system", content=SYSTEM + os.getenv("PROMPT_SUFFIX", "")),
                     dict(role="user", content=context)]
         schema = response_schema()
         headers = {}
-        body = dict(model=self.name, messages=messages, stream=False)
-        if self.provider == "ollama":
+        body = dict(model=name, messages=messages, stream=False)
+        if provider == "ollama":
             endpoint = "/api/chat"
             body.update(format=schema, options={"temperature": 0})
-        elif self.provider == "openai":
+        elif provider == "openai":
             endpoint = "/chat/completions"
             body.update(response_format={"type": "json_schema",
                         "json_schema": {"name": "plan", "schema": schema}})
-            if os.getenv("LLM_API_KEY"):
-                headers["Authorization"] = "Bearer " + os.environ["LLM_API_KEY"]
+            key = os.getenv("LLM_API_KEY") or os.getenv("OPENAI_API_KEY")
+            if key:
+                headers["Authorization"] = "Bearer " + key
         else:
             raise ValueError("provider unavailable")
         with httpx.Client(timeout=40, trust_env=False) as client:
-            response = client.post(self.base+endpoint, json=body, headers=headers)
+            for attempt in range(3):
+                try:
+                    response = client.post(base+endpoint, json=body, headers=headers)
+                    break
+                except httpx.ConnectError:   # a brief network blip: the request was never sent
+                    if attempt == 2:
+                        raise
             result = response.raise_for_status().json()
-        message = result["message"] if self.provider == "ollama" else result["choices"][0]["message"]
+        message = result["message"] if provider == "ollama" else result["choices"][0]["message"]
         return parse_response(message["content"], context)
 
 

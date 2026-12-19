@@ -1,25 +1,212 @@
-*{box-sizing:border-box}
-body{margin:0;background:#101620;color:#eaf1fd;font:15px/1.55 "Segoe UI",sans-serif}
-main{display:grid;grid-template-columns:214px 1fr;min-height:100vh}
-aside{padding:28px 18px;background:#151e2b;border-right:1px solid #2c3849}
-h1{letter-spacing:4px;color:#77ead5;margin:0}
-aside p,small{color:#a1b5cd}
-aside p{margin:0 0 38px}
-button,textarea{font:inherit;color:inherit;background:#253346;border:none;border-radius:8px;padding:10px 17px;cursor:pointer;margin:4px}
-aside button{display:block;width:100%;text-align:left;background:transparent}
-button:hover,button.active{background:#31485e}
-button:disabled{opacity:.45;cursor:default}
-section{padding:22px 5%;min-width:0;max-width:1240px;width:100%;margin:auto;margin-top:0}
-header,.row{display:flex;align-items:center;gap:12px}
-h2,.link{margin-right:auto}
-article{background:#192332;border:1px solid #2a3a4f;border-radius:14px;padding:20px 24px;margin:14px 0;overflow-wrap:anywhere}
-h3{margin:6px 0 12px}
-textarea{background:#101722;width:100%;resize:vertical;min-height:100px;cursor:text}
-.primary{background:#75e2ca;color:#092421;font-weight:600}
-.stop,[role=alert]{color:#ffabae}
-.approve{border-color:#edbe66}
-pre{white-space:pre-wrap;max-height:410px;overflow:auto;color:#bfcee2;font-size:13px}
-.link{background:none;padding-left:0;color:#80e7d6}
-details{padding:10px 0;border-top:1px solid #324056}
-summary{cursor:pointer}
-img{width:100%;border-radius:12px}
+@import "tailwindcss";
+
+/* Roobert is a licensed typeface: drop the .woff2 files into ui/public/fonts/ (see public/fonts/README.txt).
+   Until then the stack falls back to the system UI font, so layout never breaks. */
+@font-face{font-family:"Roobert";font-weight:400;font-style:normal;font-display:swap;src:url("/fonts/Roobert-Regular.woff2") format("woff2")}
+@font-face{font-family:"Roobert";font-weight:500;font-style:normal;font-display:swap;src:url("/fonts/Roobert-Medium.woff2") format("woff2")}
+@font-face{font-family:"Roobert";font-weight:600;font-style:normal;font-display:swap;src:url("/fonts/Roobert-SemiBold.woff2") format("woff2")}
+@font-face{font-family:"Roobert";font-weight:700;font-style:normal;font-display:swap;src:url("/fonts/Roobert-Bold.woff2") format("woff2")}
+
+:root{
+  --background:#ffffff;
+  --foreground:#0b1424;
+  --card:#ffffff;
+  --card-foreground:#0b1424;
+  --primary:#1d63ed;
+  --primary-foreground:#ffffff;
+  --secondary:#eef4ff;
+  --secondary-foreground:#163a8c;
+  --muted:#f3f6fb;
+  --muted-foreground:#5a6a80;
+  --accent:#e8f0ff;
+  --accent-foreground:#163a8c;
+  --destructive:#d92d3a;
+  --destructive-foreground:#ffffff;
+  --border:#e2e8f1;
+  --input:#d5deeb;
+  --ring:#7aa7f7;
+  --radius:0.75rem;
+
+  /* App ground: deep navy at the top, saturated blue through the middle, white at the foot. */
+  --ground:
+    radial-gradient(70% 45% at 50% 58%, rgba(76,140,255,.55), transparent 70%),
+    linear-gradient(180deg,#020617 0%,#04133b 18%,#0b2f9e 38%,#1f5ef2 54%,#5b93ff 68%,#bcd4ff 82%,#f2f6ff 93%,#ffffff 100%);
+
+  /* Shared motion tokens (transitions.dev): ease-out for entrances, short durations. */
+  --ease-out:cubic-bezier(0.22,1,0.36,1);
+  --think-hold:2000ms; --think-swap:150ms; --think-gap:50ms; --think-distance:8px; --think-blur:2px;
+  --think-shimmer:2000ms; --think-base:#7b8aa0; --think-highlight:#0b1424; --think-ease:ease-in-out;
+  --icon-swap-dur:250ms; --icon-swap-blur:2px; --icon-swap-start-scale:0.25; --icon-swap-ease:ease-in-out;
+  --stagger-dur:500ms; --stagger-distance:12px; --stagger-stagger:40ms; --stagger-blur:3px; --stagger-ease:var(--ease-out);
+  --clear-dur:1000ms; --clear-out-dur:400ms; --clear-in-dur:400ms; --clear-out-fly:12px; --clear-in-fly:12px;
+  --clear-blur:2px; --glow-delay:50ms; --glow-peak-at:0.15; --glow-opacity:0.42; --glow-spread:1.5;
+  --panel-open-dur:400ms; --panel-close-dur:350ms; --panel-blur:2px;
+  --rail-dur:320ms;
+  --dropdown-open-dur:250ms; --dropdown-close-dur:150ms; --dropdown-pre-scale:0.97; --dropdown-closing-scale:0.99; --dropdown-ease:var(--ease-out);
+}
+
+@theme inline{
+  --font-sans:"Roobert",ui-sans-serif,system-ui,"Segoe UI",sans-serif;
+  --font-mono:ui-monospace,"Cascadia Mono",Consolas,monospace;
+  --color-background:var(--background);
+  --color-foreground:var(--foreground);
+  --color-card:var(--card);
+  --color-card-foreground:var(--card-foreground);
+  --color-primary:var(--primary);
+  --color-primary-foreground:var(--primary-foreground);
+  --color-secondary:var(--secondary);
+  --color-secondary-foreground:var(--secondary-foreground);
+  --color-muted:var(--muted);
+  --color-muted-foreground:var(--muted-foreground);
+  --color-accent:var(--accent);
+  --color-accent-foreground:var(--accent-foreground);
+  --color-destructive:var(--destructive);
+  --color-destructive-foreground:var(--destructive-foreground);
+  --color-border:var(--border);
+  --color-input:var(--input);
+  --color-ring:var(--ring);
+  --radius-sm:calc(var(--radius) - 4px);
+  --radius-md:calc(var(--radius) - 2px);
+  --radius-lg:var(--radius);
+  --radius-xl:calc(var(--radius) + 4px);
+}
+
+@layer base{
+  *{border-color:var(--border)}
+  html,body,#root{height:100%}
+  body{margin:0;background:#020617;color:var(--foreground);font-family:var(--font-sans);font-size:15px;line-height:1.55;-webkit-font-smoothing:antialiased;overflow:hidden}
+  button,input,textarea,select{font-family:inherit}
+  :focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+}
+
+.ground{background:var(--ground);background-attachment:fixed}
+
+/* Frosted glass sidebar. Light frost (not dark glass) so dark text stays readable over both the navy
+   top and the white foot of the ground; it deepens its shadow when it opens over the page. */
+.glass-panel{background:rgba(255,255,255,.7);-webkit-backdrop-filter:blur(24px) saturate(160%);backdrop-filter:blur(24px) saturate(160%);
+  border:1px solid rgba(255,255,255,.55);box-shadow:inset 0 1px 0 rgba(255,255,255,.75),0 10px 36px -18px rgba(2,6,23,.55);
+  transition:box-shadow 280ms var(--ease-out),background-color 280ms var(--ease-out)}
+[data-state="expanded"] .glass-panel{background:rgba(255,255,255,.78);box-shadow:inset 0 1px 0 rgba(255,255,255,.8),0 24px 60px -20px rgba(2,6,23,.65)}
+@media (prefers-reduced-transparency: reduce){.glass-panel{background:#fff;backdrop-filter:none}}
+
+/* Sidebar motion: unlayered, so it sets the duration and curve over Tailwind's transition defaults. */
+.sidebar-motion{transition-duration:280ms;transition-timing-function:var(--ease-out)}
+.tooltip-pop{animation:tooltip-pop 140ms var(--ease-out)}
+@keyframes tooltip-pop{from{opacity:0;transform:translateX(-4px) scale(.97)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion: reduce){.sidebar-motion{transition-duration:0ms}.tooltip-pop{animation:none}}
+
+/* ---------- Agent cursor overlay ---------- */
+/* No transition on transform: the real pointer already glides, a second ease would make it lag behind. */
+.agent-cursor{will-change:transform;transition:opacity 200ms var(--ease-out)}
+.agent-ripple{position:absolute;left:-18px;top:-18px;width:36px;height:36px;border-radius:9999px;
+  border:2px solid #3b82f6;background:rgba(59,130,246,.18);animation:agent-ripple 460ms var(--ease-out) forwards}
+@keyframes agent-ripple{from{opacity:1;transform:scale(.35)}to{opacity:0;transform:scale(1.25)}}
+@media (prefers-reduced-motion: reduce){.agent-ripple{animation-name:agent-ripple-fade}}
+@keyframes agent-ripple-fade{from{opacity:1}to{opacity:0}}
+
+/* ---------- Surfaces used by the data pages ---------- */
+.panel{background:var(--card);border:1px solid var(--border);border-radius:16px;box-shadow:0 1px 2px rgba(15,23,42,.04),0 8px 24px -12px rgba(15,23,42,.18)}
+.mono{font-family:var(--font-mono);font-size:12.5px}
+pre.code{white-space:pre-wrap;overflow-wrap:anywhere;max-height:320px;overflow:auto;margin:0;padding:12px 14px;border-radius:10px;background:var(--muted);color:#334155;font:12.5px/1.55 var(--font-mono)}
+.scroll-thin{scrollbar-width:thin;scrollbar-color:rgba(100,116,139,.35) transparent}
+
+/* UI generation overlay (transitions.dev): white dots, so the drawing reads on the blue ground. */
+:root{--gen-line:rgba(255,255,255,.6);--gen-strong:rgba(255,255,255,.95);--gen-ink:rgba(255,255,255,.26);--gen-surface:#1f5ef2;
+  --gen-text:#ffffff;--gen-muted:rgba(219,234,254,.8);--gen-font:var(--font-mono)}
+
+/* Motion classes live in the components layer so Tailwind utilities (display, gap…) still win over them. */
+@layer components{
+/* ---------- Sidebar rail ---------- */
+.rail{width:248px;transition:width var(--rail-dur) var(--ease-out)}
+.rail[data-collapsed="true"]{width:68px}
+.rail-label{opacity:1;filter:blur(0);transform:translateX(0);white-space:nowrap;
+  transition:opacity 220ms var(--ease-out),filter 220ms var(--ease-out),transform 220ms var(--ease-out)}
+.rail[data-collapsed="true"] .rail-label{opacity:0;filter:blur(var(--panel-blur));transform:translateX(-6px);pointer-events:none}
+.rail-pill{transition:transform 300ms var(--ease-out)}
+.rail[data-collapsed="true"] .rail-hide{display:none}
+
+/* ---------- Menu dropdown (transitions.dev): origin-aware open / close ---------- */
+.t-dropdown{transform-origin:top left;transform:scale(var(--dropdown-pre-scale));opacity:0;pointer-events:none;
+  transition:transform var(--dropdown-open-dur) var(--dropdown-ease),opacity var(--dropdown-open-dur) var(--dropdown-ease);will-change:transform,opacity}
+.t-dropdown[data-origin="bottom-left"]{transform-origin:bottom left}
+.t-dropdown.is-open{transform:scale(1);opacity:1;pointer-events:auto}
+.t-dropdown.is-closing{transform:scale(var(--dropdown-closing-scale));opacity:0;pointer-events:none;
+  transition:transform var(--dropdown-close-dur) var(--dropdown-ease),opacity var(--dropdown-close-dur) var(--dropdown-ease)}
+
+/* Chat rows: delete control appears on hover or keyboard focus */
+.chat-row .chat-del{opacity:0;transition:opacity 120ms ease}
+.chat-row:hover .chat-del,.chat-row:focus-within .chat-del{opacity:1}
+
+/* ---------- Icon swap (transitions.dev) ---------- */
+.t-icon-swap{position:relative;display:inline-grid}
+.t-icon-swap .t-icon{grid-area:1/1;display:grid;place-items:center;
+  transition:opacity var(--icon-swap-dur) var(--icon-swap-ease),filter var(--icon-swap-dur) var(--icon-swap-ease),transform var(--icon-swap-dur) var(--icon-swap-ease)}
+.t-icon-swap[data-state="a"] .t-icon[data-icon="a"],.t-icon-swap[data-state="b"] .t-icon[data-icon="b"]{opacity:1;filter:blur(0);transform:scale(1)}
+.t-icon-swap[data-state="a"] .t-icon[data-icon="b"],.t-icon-swap[data-state="b"] .t-icon[data-icon="a"]{opacity:0;filter:blur(var(--icon-swap-blur));transform:scale(var(--icon-swap-start-scale))}
+
+/* ---------- Texts reveal (transitions.dev) ---------- */
+.t-stagger-line{display:block;opacity:0;transform:translateY(var(--stagger-distance));filter:blur(var(--stagger-blur));
+  transition:opacity var(--stagger-dur) var(--stagger-ease),transform var(--stagger-dur) var(--stagger-ease),filter var(--stagger-dur) var(--stagger-ease)}
+.t-stagger-line--2{transition-delay:var(--stagger-stagger)}
+.t-stagger-line--3{transition-delay:calc(var(--stagger-stagger) * 2)}
+.t-stagger-line--4{transition-delay:calc(var(--stagger-stagger) * 3)}
+.t-stagger.is-shown .t-stagger-line{opacity:1;transform:translateY(0);filter:blur(0)}
+
+/* ---------- Thinking states (transitions.dev) ---------- */
+.t-think{position:relative;display:inline-block;text-align:left}
+.t-think-sizer{display:block;visibility:hidden;white-space:nowrap}
+.t-think-text{position:absolute;top:0;left:0;right:0;display:block;color:var(--think-base);white-space:nowrap;
+  transform:translateY(0);filter:blur(0);opacity:1;
+  transition:transform var(--think-swap) var(--think-ease),filter var(--think-swap) var(--think-ease),opacity var(--think-swap) var(--think-ease);
+  will-change:transform,filter,opacity}
+.t-think[data-shimmer="true"] .t-think-text::before{content:attr(data-text);position:absolute;inset:0;pointer-events:none;
+  background-image:linear-gradient(90deg,transparent 0%,transparent 40%,var(--think-highlight) 50%,transparent 60%,transparent 100%);
+  background-size:400% 100%;background-repeat:no-repeat;-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent;
+  animation:t-think-shimmer var(--think-shimmer) linear infinite}
+@keyframes t-think-shimmer{0%{background-position:100% 0}100%{background-position:0% 0}}
+.t-think-text.is-exit{transform:translateY(calc(var(--think-distance) * -1));filter:blur(var(--think-blur));opacity:0}
+.t-think-text.is-enter-start{transition:none;transform:translateY(var(--think-distance));filter:blur(var(--think-blur));opacity:0}
+
+/* ---------- Composer: send with dissolve (transitions.dev "Input clear with dissolve", adapted to a textarea) ---------- */
+.t-clear{position:relative}
+.t-clear-mirror,.t-clear-placeholder{position:absolute;pointer-events:none;overflow:hidden;z-index:2}
+.t-clear-glow{position:absolute;inset:0;pointer-events:none;opacity:0;z-index:3;mix-blend-mode:multiply;border-radius:inherit}
+.t-clear.is-clearing textarea{-webkit-text-fill-color:transparent}
+.t-clear.is-clearing textarea::placeholder{color:transparent}
+.t-clear.is-clearing .t-clear-mirror{animation:clear-out var(--clear-out-dur) var(--ease-out) forwards}
+.t-clear.is-clearing .t-clear-placeholder{animation:clear-in var(--clear-in-dur) var(--ease-out) forwards}
+.t-clear.is-clearing .t-clear-glow{animation:clear-glow var(--clear-dur) linear var(--glow-delay) forwards}
+@keyframes clear-out{from{transform:translateY(0);opacity:1;filter:blur(0)}to{transform:translateY(var(--clear-out-fly));opacity:0;filter:blur(var(--clear-blur))}}
+@keyframes clear-in{from{transform:translateY(calc(var(--clear-in-fly) * -1));opacity:.9;filter:blur(var(--clear-blur))}to{transform:translateY(0);opacity:1;filter:blur(0)}}
+@keyframes clear-glow{0%{opacity:0}15%{opacity:var(--glow-opacity)}100%{opacity:0}}
+
+/* ---------- Disclosure (caret + grid-rows height, transitions.dev "Accordion") ---------- */
+.disclosure-body{display:grid;grid-template-rows:0fr;transition:grid-template-rows 280ms var(--ease-out)}
+.disclosure-body[data-open="true"]{grid-template-rows:1fr}
+.disclosure-body > div{overflow:hidden;min-height:0}
+.caret{transition:transform 200ms var(--ease-out)}
+.caret[data-open="true"]{transform:rotate(90deg)}
+
+/* ---------- Message enter ---------- */
+.msg-in{animation:msg-in 380ms var(--ease-out) both}
+@keyframes msg-in{from{opacity:0;transform:translateY(8px);filter:blur(2px)}to{opacity:1;transform:none;filter:none}}
+
+/* ---------- Composer dock: the composer morphs from centre to the bottom (View Transitions API) ---------- */
+.composer-vt{view-transition-name:composer}
+::view-transition-group(composer){animation-duration:460ms;animation-timing-function:var(--ease-out)}
+::view-transition-old(root),::view-transition-new(root){animation-duration:240ms}
+
+.spin-once{animation:spin-once 600ms var(--ease-out)}
+@keyframes spin-once{to{transform:rotate(360deg)}}
+}
+
+@media (prefers-reduced-motion: reduce){
+  .rail,.rail-label,.rail-pill,.caret,.disclosure-body,.t-dropdown{transition:none !important}
+  .t-icon-swap .t-icon,.t-stagger-line,.t-think-text{transition:none !important}
+  .t-think-text{transform:none !important;filter:none !important}
+  .t-think-text::before{display:none !important}
+  .t-clear-glow{opacity:0 !important;animation:none !important}
+  .t-clear.is-clearing .t-clear-mirror,.t-clear.is-clearing .t-clear-placeholder{animation-duration:1ms !important}
+  .msg-in,.spin-once{animation:none !important}
+  ::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none !important}
+}

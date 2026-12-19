@@ -30,7 +30,10 @@ gui.PumpMessages()
         handle = matches[0]["id"]
         d.execute(Action(adapter="desktop", op="focus", target=handle), d.observe())
         before = d.observe(handle)
-        assert before.state["pid"] == child.pid
+        # A venv's python.exe is a launcher that starts the real interpreter as a child.
+        import psutil
+        family = {child.pid, *(p.pid for p in psutil.Process(child.pid).children(recursive=True))}
+        assert before.state["pid"] in family
         target = next(e for e in before.state["elements"] if e["role"] == "Edit")
         d.execute(Action(adapter="desktop", op="fill", target=target["id"], value="AURA"), before)
         assert any(e["value"] == "AURA" for e in d.observe(handle).state["elements"])

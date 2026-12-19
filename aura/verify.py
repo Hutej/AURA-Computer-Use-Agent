@@ -27,7 +27,7 @@ def required(a, before):
         add("tab", a.target)
     elif a.op == "focus":
         add("active", a.target, "")
-    elif a.op in ("click", "point", "key", "scroll", "close", "open", "tab"):
+    elif a.op in ("click", "point", "key", "scroll", "close", "open", "tab", "type"):
         add("changed")
     return checks
 
@@ -54,10 +54,13 @@ def verify(condition, observation, before=None):
     if f in ("exists", "directory"):
         return s.get(f) is True
     if f == "contains":
-        return expected in s.get("text", "") or any(
+        # A desktop window's title counts too ("Untitled - Notepad" contains "Notepad").
+        return expected in s.get("text", "") or expected in s.get("title", "") or any(
+            expected in w.get("title", "") for w in s.get("windows", [])) or any(
             expected in e["name"] for e in s.get("elements", []))
     if f == "element":
-        return any(e["name"] == expected for e in s.get("elements", []))
+        # Lenient: "Display" matches the element named "Display is 7".
+        return any(expected.lower() in e["name"].lower() for e in s.get("elements", []))
     if f == "value":
         return any(e["id"] == condition.target and e["value"] == expected
                    for e in s.get("elements", []))

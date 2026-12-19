@@ -10,7 +10,8 @@ SELECTOR = 'a,button,input,textarea,select,[role],[contenteditable=true]'
 
 def allowed(url):
     u = urlsplit(url)
-    return (u.scheme == "https" and u.hostname in HOSTS and u.port in (None, 443)
+    return (u.scheme == "https" and (u.hostname in HOSTS or ("*" in HOSTS and bool(u.hostname)))
+            and u.port in (None, 443)
             and not u.username and not u.password and "\\" not in url)
 
 

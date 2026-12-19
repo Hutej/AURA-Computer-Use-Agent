@@ -7,7 +7,7 @@ from .db import uid, digest
 Adapter = Literal["files", "browser", "desktop"]
 OPS = {
     "files": "observe read search write mkdir copy move",
-    "desktop": "observe open focus click fill key scroll screenshot point",
+    "desktop": "observe open focus click fill type key scroll screenshot point",
     "browser": "observe navigate tab switch close click fill select scroll screenshot"
 }
 
@@ -49,7 +49,7 @@ class Action(Strict):
             raise ValueError("unsupported capability")
         if self.op in ("click", "fill", "select", "switch", "focus", "point", "open") and not self.target:
             raise ValueError("target required")
-        if self.op in ("navigate", "move", "copy", "key", "scroll", "search") and not self.value:
+        if self.op in ("navigate", "move", "copy", "key", "scroll", "search", "type") and not self.value:
             raise ValueError("value required")
         if self.adapter == "files" and self.op not in ("observe", "search") and not self.path:
             raise ValueError("path required")
@@ -76,7 +76,12 @@ class Observation(Strict):
 
     @property
     def fingerprint(self):
-        return digest(json.dumps(self.state, sort_keys=True, ensure_ascii=False))
+        state = self.state
+        if self.adapter == "desktop" and state.get("elements"):
+            # Acting inside one window: only that window matters. Other apps retitling or the user
+            # switching apps must not make it stale (bring_forward re-raises the window anyway).
+            state = {k: v for k, v in state.items() if k not in ("windows", "active")}
+        return digest(json.dumps(state, sort_keys=True, ensure_ascii=False))
 
 
 class Provider(Protocol):
