@@ -242,3 +242,38 @@ def test_browser_navigation_observation_binding(tmp_path, monkeypatch, change_du
     else:
         assert calls == [target]
         assert agent.state == "COMPLETED"
+
+
+@pytest.mark.skipif(not os.getenv("AURA_BROWSER_TEST"), reason="needs Chromium")
+@pytest.mark.parametrize("recover", [True, False])
+def test_failed_navigation_retry(tmp_path, monkeypatch, recover):
+    from aura import browser, runtime
+    monkeypatch.setenv("AURA_ROOT", str(tmp_path))
+    hosts = {"example.org"}
+    monkeypatch.setattr(browser, "HOSTS", hosts)
+    monkeypatch.setattr(runtime, "HOSTS", hosts)
+    launches = []
+    approvals = []
+
+    def launch():
+        provider = browser.Browser()
+        launches.append(provider)
+        if recover and len(launches) == 2:
+            provider.page.route("**/*", lambda route: route.fulfill(
+                content_type="text/html", body="<main>Recovered</main>"))
+        else:
+            provider.page.route("**/*", lambda route: route.abort("connectionfailed"))
+        return provider
+
+    monkeypatch.setattr(runtime, "Browser", launch)
+    agent = Agent("Open https://example.org/")
+    monkeypatch.setattr(agent, "approve", lambda action, before: approvals.append(action.op))
+    agent.run()
+    assert approvals == ["navigate", "navigate"], agent.live["detail"]
+    assert len(launches) == 2
+    if recover:
+        assert agent.state == "COMPLETED", agent.live["detail"]
+    else:
+        assert agent.state == "FAILED"
+        assert agent.live["detail"]["category"] == "NavigationFailed"
+        assert agent.live["detail"]["reason"] == "ERR_CONNECTION_FAILED"
