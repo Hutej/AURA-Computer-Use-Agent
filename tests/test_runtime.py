@@ -189,3 +189,56 @@ def test_direct_navigation(tmp_path, monkeypatch):
     assert verify(goal, Observation(adapter="browser", state={"url": "https://www.google.com/"}))
     hosts.remove("www.google.com")
     assert not verify(goal, Observation(adapter="browser", state={"url": "https://www.google.com/"}))
+
+
+@pytest.mark.parametrize("change_during_review", [False, True])
+def test_browser_navigation_observation_binding(tmp_path, monkeypatch, change_during_review):
+    from aura import browser, runtime
+    from aura.contracts import Observation
+    from aura.planner import Plan
+    monkeypatch.setenv("AURA_ROOT", str(tmp_path))
+    monkeypatch.setattr(runtime, "RETRIES", 0)
+    hosts = {"example.org"}
+    monkeypatch.setattr(browser, "HOSTS", hosts)
+    monkeypatch.setattr(runtime, "HOSTS", hosts)
+    target = "https://example.org/"
+    calls = []
+
+    class Page:
+        url = "about:blank"
+
+        def observe(self, path=""):
+            return Observation(adapter="browser", state={"url": self.url})
+
+        def execute(self, action, before):
+            calls.append(action.value)
+            self.url = action.value
+
+        def close(self):
+            pass
+
+    class Planner:
+        def plan(self, context):
+            return Plan(objective="open site", constraints=[], steps=[],
+                        goals=[dict(adapter="browser", field="url", expected=target)],
+                        observation_id="expired-session",
+                        action=None if calls else dict(adapter="browser", op="navigate", value=target),
+                        finish=bool(calls))
+
+    agent = Agent("visit the site", Planner())
+    page = Page()
+    agent.providers["browser"] = page
+
+    def review(action, before):
+        assert agent.live["plan"]["observation_id"] == before.id
+        if change_during_review:
+            page.url = "https://example.org/changed"
+
+    monkeypatch.setattr(agent, "approve", review)
+    agent.run()
+    if change_during_review:
+        assert calls == []
+        assert agent.live["detail"]["reason"] == "changed_during_approval"
+    else:
+        assert calls == [target]
+        assert agent.state == "COMPLETED"
