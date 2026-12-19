@@ -61,6 +61,10 @@ def browser_failure(error):
     code = re.search(r"net::(ERR_[A-Z0-9_]+)", str(error))
     if code:
         return code.group(1)
+    for name in ("ENETUNREACH", "ENOTFOUND", "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT",
+                 "CERT_HAS_EXPIRED", "UNABLE_TO_VERIFY_LEAF_SIGNATURE", "SELF_SIGNED_CERT_IN_CHAIN"):
+        if name in str(error):
+            return name
     if type(error).__name__ == "TimeoutError":
         return "browser_timeout"
     return "browser_request_failed"
