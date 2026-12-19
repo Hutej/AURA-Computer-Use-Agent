@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from .contracts import Action, Condition
 from .planner import Plan
 from . import aimc
-from .browser import Browser, HOSTS
+from .browser import Browser, HOSTS, allowed
 from .contracts import OPS, Denied, Stale
 from .db import digest, record, uid, engine, runs, tasks
 from .desktop import Desktop, APPS
@@ -62,6 +62,31 @@ class Limit(Exception):
 
 class VerificationFailed(Exception):
     pass
+
+
+class NavigationGoal:
+    pattern = re.compile(
+        r"(?:(?:please\s+)?(?:open|visit|browse(?:\s+to)?|go\s+to|navigate\s+to)\s+)?"
+        r"(?P<url>(?:https?://)?(?:[\w-]+\.)+[a-z]{2,}(?::\d+)?(?:[/?#]\S*)?)"
+        r"(?:\s+in\s+(?:the\s+)?(?:browser|chrome|chromium))?", re.I)
+
+    def __init__(self, url):
+        self.url = url if "://" in url else "https://" + url
+        self.goal = Condition(adapter="browser", field="url", expected=self.url)
+
+    def plan(self, context):
+        history = json.loads(context)["history"]
+        current = next((entry["observation"] for entry in reversed(history)
+                        if entry.get("observation", {}).get("adapter") == "browser"), None)
+        action = None
+        if current is None:
+            action = Action(adapter="browser", op="observe")
+        elif current["state"]["url"] == "about:blank":
+            action = Action(adapter="browser", op="navigate", value=self.url)
+        return Plan(objective="Open and verify a web address", constraints=["Allowed HTTPS hosts"],
+                    steps=["Inspect browser", "Navigate", "Verify destination"], goals=[self.goal],
+                    observation_id=current["id"] if current else "", action=action,
+                    finish=action is None, answer="Verified browser destination." if not action else "")
 
 
 class ExactFileGoal:
@@ -270,6 +295,14 @@ class Agent:
                        history=self.history[-5:])
         plan = self.model.plan(json.dumps(context))
         self.guard()
+        targets = [*plan.goals]
+        if plan.action:
+            targets.extend([plan.action, *plan.action.checks])
+        if any(item.adapter == "files" and "://" in item.path for item in targets):
+            self.transition("FAILED", category="InvalidTarget",
+                            message="The planner used a URL as a file path. Check BROWSER_HOSTS "
+                                    "and use Open https:// followed by the hostname.")
+            return True
         if not self.goals:
             self.goals = plan.goals
         self.live.update(plan=plan.model_dump(), goals=[c.model_dump() for c in self.goals])
@@ -346,6 +379,15 @@ class Agent:
                 from .planner import Inspect
                 self.model = Inspect(self.instruction)
             if self.model is None:
+                navigation = NavigationGoal.pattern.fullmatch(self.instruction.strip())
+                if navigation:
+                    goal = NavigationGoal(navigation["url"])
+                    if not allowed(goal.url):
+                        self.transition("FAILED", category="Denied",
+                                        message="Use HTTPS and allow the destination hostname in "
+                                                "BROWSER_HOSTS in .env, then restart the backend.")
+                        return
+                    self.model = goal
                 match = ExactFileGoal.pattern.fullmatch(self.instruction.strip())
                 if match:
                     self.model = ExactFileGoal(match)
