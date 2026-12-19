@@ -152,3 +152,41 @@ def test_stale_approval(tmp_path, monkeypatch):
     assert a.state == "FAILED"
     assert (tmp_path/"note.txt").read_text() == "external"
     assert any(x.get("error") == "Stale" for x in a.history)
+
+
+def test_denied_navigation(tmp_path, monkeypatch):
+    from aura import browser
+    monkeypatch.setenv("AURA_ROOT", str(tmp_path))
+    monkeypatch.setattr(browser, "HOSTS", set())
+    agent = Agent("Open https://google.com")
+    agent.run()
+    assert agent.state == "FAILED"
+    assert "BROWSER_HOSTS" in agent.live["detail"]["message"]
+
+
+@pytest.mark.skipif(not os.getenv("AURA_BROWSER_TEST"), reason="needs Chromium")
+def test_direct_navigation(tmp_path, monkeypatch):
+    from aura import browser, runtime
+    from aura.verify import verify
+    from aura.contracts import Condition, Observation
+    monkeypatch.setenv("AURA_ROOT", str(tmp_path))
+    hosts = {"google.com", "www.google.com"}
+    monkeypatch.setattr(browser, "HOSTS", hosts)
+    monkeypatch.setattr(runtime, "HOSTS", hosts)
+    agent = Agent("Open https://google.com")
+    provider = browser.Browser()
+    agent.providers["browser"] = provider
+    provider.page.route("**/*", lambda route: route.fulfill(
+        status=302, headers={"location": "https://www.google.com/"}, body="")
+        if route.request.url == "https://google.com/" else
+        route.fulfill(content_type="text/html", body="<main>Fixture</main>"))
+    approvals = []
+    monkeypatch.setattr(agent, "approve", lambda action, before: approvals.append(action.value))
+    agent.run()
+    assert approvals == ["https://google.com"]
+    assert agent.state == "COMPLETED", agent.live["detail"]
+    goal = Condition(adapter="browser", field="url", expected="https://google.com")
+    for url in ("https://www.google.com/other", "https://google.com.evil.example/"):
+        assert not verify(goal, Observation(adapter="browser", state={"url": url}))
+    hosts.remove("www.google.com")
+    assert not verify(goal, Observation(adapter="browser", state={"url": "https://www.google.com/"}))
