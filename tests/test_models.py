@@ -51,3 +51,30 @@ def test_installed_model(tmp_path, monkeypatch):
     assert "43" in agent.live["answer"]
     assert any(c.field=="contains" and c.path=="report.txt" and "43" in c.expected
                for c in agent.goals)
+
+
+@pytest.mark.parametrize("repair", [True, False])
+def test_invalid_plan_feedback(tmp_path, monkeypatch, repair):
+    from aura.planner import Plan
+    from aura import runtime
+    monkeypatch.setenv("AURA_ROOT", str(tmp_path))
+    monkeypatch.setattr(runtime, "RETRIES", 1)
+    calls = []
+
+    class Planner:
+        def plan(self, context):
+            calls.append(json.loads(context))
+            if len(calls) == 1 or not repair:
+                return Plan.model_validate({"private_field": "private_value"})
+            return Plan(objective="inspect", constraints=[], steps=[], finish=True,
+                        goals=[dict(adapter="files", field="directory")])
+
+    agent = Agent("inspect", Planner())
+    agent.run()
+    assert len(calls) == 2
+    issues = calls[1]["history"][-1]["plan_errors"]
+    assert any(issue["field"] == "objective" for issue in issues)
+    assert "private_" not in json.dumps(issues)
+    assert agent.state == ("COMPLETED" if repair else "FAILED")
+    if not repair:
+        assert agent.live["detail"]["issues"] == issues
