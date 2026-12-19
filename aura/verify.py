@@ -1,3 +1,5 @@
+from urllib.parse import urlsplit
+from .browser import allowed
 from .contracts import Condition
 from .db import digest
 
@@ -35,6 +37,16 @@ def verify(condition, observation, before=None):
     f, expected = condition.field, condition.expected
     if condition.adapter != observation.adapter:
         return False
+    if f == "url":
+        actual = s.get("url", "")
+        if actual == expected:
+            return True
+        if not allowed(expected) or not allowed(actual):
+            return False
+        source, destination = urlsplit(expected), urlsplit(actual)
+        return (destination.hostname in (source.hostname, "www." + source.hostname)
+                and (source.path or "/") == (destination.path or "/")
+                and source.query == destination.query and source.fragment == destination.fragment)
     if f == "changed":
         return before is not None and observation.fingerprint != before.fingerprint
     if f == "missing":
