@@ -25,7 +25,20 @@ def permitted(exe):
     return exe not in CONTROL_CENTER and ("*" in APPS or exe in APPS)
 
 
+ALIASES = {"calculator": "calc.exe", "calculatorapp.exe": "calc.exe", "calc": "calc.exe",
+           "notepad": "notepad.exe", "paint": "mspaint.exe", "mspaint": "mspaint.exe",
+           "file explorer": "explorer.exe", "explorer": "explorer.exe"}
+
+
+def app_name(target):
+    """Models write "Calculator" or "calculator.exe" for calc.exe; map common names to the real exe."""
+    name = target.strip().lower()
+    name = ALIASES.get(name.removesuffix(".exe"), ALIASES.get(name, name))
+    return name if name.endswith(".exe") else name + ".exe"
+
+
 def launcher(exe):
+    exe = app_name(exe)
     if exe in LAUNCH:
         return str(Path(os.environ["SystemRoot"]) / LAUNCH[exe])
     if "*" in APPS:
@@ -166,7 +179,7 @@ class Desktop:
         if a.op == "observe":
             return
         if a.op == "open":
-            exe = launcher(a.target.lower()) if permitted(a.target) else None
+            exe = launcher(a.target) if permitted(app_name(a.target)) else None
             if not exe:
                 raise Denied()
             subprocess.Popen([exe], env=child_environment())

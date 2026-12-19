@@ -1,7 +1,13 @@
+import re
 from urllib.parse import urlsplit
 from .browser import allowed
 from .contracts import Condition
 from .db import digest
+
+
+def ungroup(text):
+    """Lower-case, with thousands separators between digits removed ("5,041" -> "5041")."""
+    return re.sub(r"(?<=\d)[,\u00a0\u202f](?=\d{3})", "", text).lower()
 
 
 def required(a, before):
@@ -55,12 +61,16 @@ def verify(condition, observation, before=None):
         return s.get(f) is True
     if f == "contains":
         # A desktop window's title counts too ("Untitled - Notepad" contains "Notepad").
-        return expected in s.get("text", "") or expected in s.get("title", "") or any(
-            expected in w.get("title", "") for w in s.get("windows", [])) or any(
-            expected in e["name"] for e in s.get("elements", []))
+        if expected in s.get("text", ""):
+            return True
+        # UI text is matched loosely: Calculator shows "Display is 5,041" for a goal of 5041.
+        want = ungroup(expected)
+        return want in ungroup(s.get("title", "")) or any(
+            want in ungroup(w.get("title", "")) for w in s.get("windows", [])) or any(
+            want in ungroup(e["name"]) for e in s.get("elements", []))
     if f == "element":
         # Lenient: "Display" matches the element named "Display is 7".
-        return any(expected.lower() in e["name"].lower() for e in s.get("elements", []))
+        return any(ungroup(expected) in ungroup(e["name"]) for e in s.get("elements", []))
     if f == "value":
         return any(e["id"] == condition.target and e["value"] == expected
                    for e in s.get("elements", []))

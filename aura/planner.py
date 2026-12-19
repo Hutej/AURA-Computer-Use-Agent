@@ -139,7 +139,23 @@ def repair(data, history):
     act = data.get("action")
     if not isinstance(act, dict):
         return
-    act["checks"] = clean(act.get("checks"), True)
+    if act.get("adapter") == "desktop" and act.get("op") == "focus":
+        # focus needs target=window id; models leave it empty, put it in path, or write the title.
+        target = str(act.get("target") or act.get("path") or "")
+        if not target.isdigit():
+            title = target.lower()
+            for entry in reversed(history):
+                windows = ((entry.get("observation") or {}).get("state") or {}).get("windows") or []
+                hit = next((w for w in windows if title and title in w.get("title", "").lower()), None)
+                if hit:
+                    target = hit["id"]
+                    break
+        act["target"] = target
+    # Models copy the final goal into every step's checks ("Display is 5041" on the focus step),
+    # so each step "fails" and burns a retry. A step only checks its own effect; goals are checked at the end.
+    final = {(g.get("adapter"), g.get("field"), g.get("expected")) for g in data["goals"]}
+    act["checks"] = [c for c in clean(act.get("checks"), True)
+                     if (c.get("adapter"), c.get("field"), c.get("expected")) not in final]
     if act.get("adapter") != "desktop" or act.get("op") not in ("click", "type", "key", "fill"):
         return
     window = latest_window(history, act.get("path") or "")
@@ -162,6 +178,23 @@ def repair(data, history):
                 (e for e in elements if label in e["name"].lower()), None))
             if match:
                 act["target"] = match["id"]
+
+
+class ModelUnavailable(Exception):
+    """Neither the primary model nor the fallback answered. The message says why (e.g. HTTP 429)."""
+
+
+def reason(error):
+    """A short, key-free reason: the HTTP status and the provider's own error text."""
+    response = getattr(error, "response", None)
+    if response is None:
+        return type(error).__name__
+    try:
+        message = response.json().get("error")
+        message = message.get("message") if isinstance(message, dict) else message
+    except ValueError:
+        message = response.text
+    return f"HTTP {response.status_code}: {str(message)[:160]}"
 
 
 class LLMProvider(Protocol):
@@ -189,11 +222,15 @@ class Model:
         except httpx.HTTPError as error:
             # The primary provider is down or refused the call: use the local fallback if set.
             fallback = os.getenv("LLM_FALLBACK_MODEL", "").strip()
-            print(f"planner: {self.name} failed ({type(error).__name__}), fallback={fallback or 'none'}", file=sys.stderr)
+            print(f"planner: {self.name} failed ({reason(error)}), fallback={fallback or 'none'}", file=sys.stderr)
             if not fallback:
-                raise
-            return self.ask(context, os.getenv("LLM_FALLBACK_PROVIDER", "ollama"), fallback,
-                            os.getenv("LLM_FALLBACK_BASE_URL", "http://localhost:11434").rstrip("/"))
+                raise ModelUnavailable(f"{self.name}: {reason(error)}") from error
+            try:
+                return self.ask(context, os.getenv("LLM_FALLBACK_PROVIDER", "ollama"), fallback,
+                                os.getenv("LLM_FALLBACK_BASE_URL", "http://localhost:11434").rstrip("/"))
+            except httpx.HTTPError as second:
+                print(f"planner: fallback {fallback} failed ({reason(second)})", file=sys.stderr)
+                raise ModelUnavailable(f"{self.name}: {reason(error)}; {fallback}: {reason(second)}") from second
 
     def ask(self, context, provider, name, base):
         messages = [dict(role="system", content=SYSTEM + os.getenv("PROMPT_SUFFIX", "")),

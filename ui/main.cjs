@@ -25,10 +25,11 @@ function guard(w) {
 // AURA is driving stays in front.
 function showPill() {
   if (pill) return
+  // A notch hanging from the top edge, centred, like a phone's Dynamic Island.
   const {workArea} = screen.getPrimaryDisplay()
-  const width = 420, height = 64
+  const width = 440, height = 60
   pill = new BrowserWindow({
-    width, height, x: Math.round(workArea.x + (workArea.width - width) / 2), y: workArea.y + workArea.height - height - 18,
+    width, height, x: Math.round(workArea.x + (workArea.width - width) / 2), y: workArea.y,
     frame:false, transparent:true, resizable:false, movable:true, alwaysOnTop:true, skipTaskbar:true, focusable:false,
     hasShadow:false, show:false, webPreferences: prefs,
   })

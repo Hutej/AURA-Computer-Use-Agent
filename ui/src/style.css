@@ -95,6 +95,12 @@
 @keyframes tooltip-pop{from{opacity:0;transform:translateX(-4px) scale(.97)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion: reduce){.sidebar-motion{transition-duration:0ms}.tooltip-pop{animation:none}}
 
+/* ---------- Status notch ---------- */
+/* Drops down from the top edge when a run starts. */
+.notch-in{animation:notch-in 320ms var(--ease-out) both}
+@keyframes notch-in{from{transform:translateY(-100%)}to{transform:none}}
+@media (prefers-reduced-motion: reduce){.notch-in{animation:none}}
+
 /* ---------- Agent cursor overlay ---------- */
 /* No transition on transform: the real pointer already glides, a second ease would make it lag behind. */
 .agent-cursor{will-change:transform;transition:opacity 200ms var(--ease-out)}

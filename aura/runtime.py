@@ -14,7 +14,7 @@ from .contracts import OPS, Denied, Stale
 from .db import digest, record, uid, engine, runs, tasks
 from .desktop import Desktop, APPS, permitted
 from .files import Files
-from .planner import Model
+from .planner import Model, ModelUnavailable
 from .verify import required, verify
 from .vision import regions
 
@@ -218,6 +218,29 @@ SECONDS = int(os.getenv("MAX_SECONDS", "300"))
 RETRIES = int(os.getenv("MAX_RETRIES", "3"))
 
 
+def compact(history):
+    """Shrink the planner's view of recent history. A window seen several times is sent once (its
+    newest observation); controls lose screen rectangles and automation ids, which the model never
+    needs. Without this, a few Calculator clicks overflow an 8k-token local model."""
+    newest, out = set(), []
+    for entry in reversed(history):
+        o = entry.get("observation")
+        s = (o or {}).get("state") or {}
+        if not o or o.get("adapter") != "desktop" or "elements" not in s:
+            out.append(entry)
+            continue
+        key = s.get("window") or ""
+        if key in newest:
+            out.append(dict(observation=dict(id=o["id"], adapter="desktop",
+                            state=dict(window=key, title=s.get("title"), note="older view, see newest"))))
+            continue
+        newest.add(key)
+        state = dict(s, elements=[{k: v for k, v in e.items() if k in ("id", "role", "name") or (k == "value" and v)}
+                                  for e in s["elements"]])
+        out.append(dict(entry, observation=dict(o, state=state)))
+    return out[::-1]
+
+
 def capabilities():
     return {k: v for k, v in OPS.items() if k == "files" or
             (k == "browser" and HOSTS) or (k == "desktop" and APPS and os.name == "nt")}
@@ -391,7 +414,7 @@ class Agent:
         context = dict(instruction=self.instruction, capabilities=capabilities(),
                        apps=sorted(APPS), hosts=sorted(HOSTS), resume=self.resume,
                        checkpoint=self.checkpoint, goals=[c.model_dump() for c in self.goals],
-                       history=self.history[-5:])
+                       history=compact(self.history[-5:]))
         plan = self.model.plan(json.dumps(context))
         self.guard()
         targets = [*plan.goals]
@@ -446,9 +469,11 @@ class Agent:
             # window retitling, the user switching apps) can't make it stale. Bind it to the live view.
             plan.observation_id = before.id
         elif a.consequential:
-            if a.adapter == "desktop" and previous:
-                # Models copy observation UUIDs badly. For a window, the fingerprint check below
-                # is what proves the state is unchanged, so bind to the latest observation.
+            if a.adapter == "desktop":
+                # Models copy observation UUIDs badly, and often act on a window they just opened
+                # without observing it first. For a window, `before` is a fresh observation taken
+                # just now and the fingerprint checks below still guard every later step.
+                previous = previous or before
                 plan.observation_id = previous.id
             if not previous or previous.id != plan.observation_id:
                 raise Stale("observation_mismatch")
@@ -563,6 +588,10 @@ class Agent:
                 try:
                     if self.turn():
                         return
+                except ModelUnavailable as error:
+                    # Retrying won't help (a daily quota, a context limit): say why, right away.
+                    self.transition("FAILED", category="ModelUnavailable", message=str(error))
+                    return
                 except ChromeUnavailable:
                     self.transition("FAILED", category="ChromeUnavailable",
                                     message="AURA could not launch Google Chrome. Check that Chrome "

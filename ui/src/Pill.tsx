@@ -21,8 +21,9 @@ export function Pill() {
     return () => { closed = true; clearTimeout(timer) }
   }, [])
   const label = live.executed && live.state === "EXECUTING" ? `${STATES.EXECUTING}: ${live.executed.op}` : STATES[live.state] ?? "Working"
-  return <div className="flex h-screen items-center justify-center p-1.5 [-webkit-app-region:drag]">
-    <div className="flex h-full w-full items-center gap-3 rounded-full bg-slate-950/92 pl-2.5 pr-2 text-white shadow-[0_12px_32px_-8px_rgba(2,6,23,.7)] ring-1 ring-white/10">
+  // Flush with the top of the screen: square top corners, rounded bottom, so it reads as a notch.
+  return <div className="notch-in flex h-screen items-start justify-center px-1.5 pb-1.5 [-webkit-app-region:drag]">
+    <div className="flex h-full w-full items-center gap-3 rounded-b-[24px] bg-slate-950 pl-3 pr-2.5 text-white shadow-[0_10px_28px_-10px_rgba(2,6,23,.8)] ring-1 ring-white/10 [clip-path:inset(0_-40px_-40px_-40px)]">
       <Logo size={32} className="shrink-0"/>
       <div className="min-w-0 flex-1 leading-tight">
         <Thinking label={label} className="text-[13px] font-medium [--think-base:#cbd5e1] [--think-highlight:#ffffff]"/>
