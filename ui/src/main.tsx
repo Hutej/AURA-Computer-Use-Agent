@@ -9,6 +9,7 @@ import {Chat, TERMINAL, type Message} from "./Chat"
 import {ActivityPage, ComputerPage, HistoryPage, MemoryPage, SettingsPage, StateChip} from "./Pages"
 import {Pill} from "./Pill"
 import {AgentCursor} from "./AgentCursor"
+import {RainField} from "@/components/RainField"
 import "./style.css"
 
 type Row = Record<string, any>
@@ -127,6 +128,7 @@ function App() {
   const title = tab==="Agent" ? (thread?.title ?? "New chat") : PAGES.find(p=>p.id===tab)?.label ?? tab
 
   return <SidebarProvider defaultOpen={false} className="ground h-svh overflow-hidden">
+    <RainField deep={tab==="Agent"}/>
     <AppSidebar tab={tab} go={t=>go(t)} online={online} waiting={waiting}
       chats={summaries} current={current} busy={busy}
       openChat={id=>{setCurrent(id);go("Agent")}}
@@ -134,11 +136,11 @@ function App() {
       deleteChat={id=>{setChats(cs=>cs.filter(c=>c.id!==id)); if(id===current) setCurrent("")}}/>
     <SidebarInset className="h-full min-h-0">
       <header className="flex h-16 shrink-0 items-center gap-2 px-6">
-        <span className="mr-auto min-w-0 truncate text-sm font-medium text-blue-100/80">{title}</span>
+        <span className="mr-auto min-w-0 truncate text-sm font-semibold text-white [text-shadow:0_1px_2px_rgba(16,24,51,.45)]">{title}</span>
         {online ? <StateChip state={live.state}/> : <span className="rounded-full bg-red-50 px-2.5 py-0.5 text-xs font-medium text-red-700">Backend disconnected</span>}
         {busy && tab!=="Agent" && <Button size="sm" variant="outline" className="rounded-full" onClick={()=>send("/stop/"+live.id)}>Stop</Button>}
         <Button size="icon" variant="ghost" aria-label="Reload interface" title="Reload interface"
-          className="size-9 rounded-full text-blue-100 hover:bg-white/10 hover:text-white" onClick={()=>window.location.reload()}><RotateCw aria-hidden="true"/></Button>
+          className="size-9 rounded-full bg-[var(--storm)]/35 text-white hover:bg-[var(--storm)]/55 hover:text-white" onClick={()=>window.location.reload()}><RotateCw aria-hidden="true"/></Button>
       </header>
       {error && <p role="alert" className="mx-6 mb-2 mt-0 rounded-xl bg-red-50 px-4 py-2 text-sm text-red-700">{error}</p>}
       {waiting && tab!=="Agent" && <div className="mx-6 mb-2 flex items-center gap-3 rounded-xl bg-amber-50 px-4 py-2 text-sm text-amber-950">

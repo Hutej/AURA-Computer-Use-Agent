@@ -27,17 +27,22 @@
   --ring:#7aa7f7;
   --radius:0.75rem;
 
-  /* App ground: deep navy at the top, saturated blue through the middle, white at the foot. */
-  --ground:
-    radial-gradient(70% 45% at 50% 58%, rgba(76,140,255,.55), transparent 70%),
-    linear-gradient(180deg,#020617 0%,#04133b 18%,#0b2f9e 38%,#1f5ef2 54%,#5b93ff 68%,#bcd4ff 82%,#f2f6ff 93%,#ffffff 100%);
+  /* App ground: white paper under a blue pixel cloud (drawn by RainField). */
+  --ground:#ffffff;
+  --rain-umbrella:#ff5a1f; --rain-ink:#0b0f1f;
+  --storm:#142849; --question:#162952; --answer-ink:#14233e;
+  --composer-muted:#536685;
+  --think-base:#465d88;
 
   /* Shared motion tokens (transitions.dev): ease-out for entrances, short durations. */
   --ease-out:cubic-bezier(0.22,1,0.36,1);
   --think-hold:2000ms; --think-swap:150ms; --think-gap:50ms; --think-distance:8px; --think-blur:2px;
-  --think-shimmer:2000ms; --think-base:#7b8aa0; --think-highlight:#0b1424; --think-ease:ease-in-out;
+  --think-shimmer:2000ms;  --think-highlight:#0b1424; --think-ease:ease-in-out;
   --icon-swap-dur:250ms; --icon-swap-blur:2px; --icon-swap-start-scale:0.25; --icon-swap-ease:ease-in-out;
-  --stagger-dur:500ms; --stagger-distance:12px; --stagger-stagger:40ms; --stagger-blur:3px; --stagger-ease:var(--ease-out);
+  /* Text entrance tuned to Sail's "entry-rise": 10 px, 3 px blur, 700 ms. */
+  --stagger-dur:700ms; --stagger-distance:10px; --stagger-stagger:60ms; --stagger-blur:3px; --stagger-ease:var(--ease-out);
+  /* Chatbox reveal, measured from Sail's model carousel: 640 ms on cubic-bezier(.8,0,.2,1), scale .83 to 1. */
+  --rise-dur:640ms; --rise-ease:cubic-bezier(.8,0,.2,1); --rise-from:96px; --rise-scale:.83; --rise-blur:3.5px; --rise-delay:160ms;
   --clear-dur:1000ms; --clear-out-dur:400ms; --clear-in-dur:400ms; --clear-out-fly:12px; --clear-in-fly:12px;
   --clear-blur:2px; --glow-delay:50ms; --glow-peak-at:0.15; --glow-opacity:0.42; --glow-spread:1.5;
   --panel-open-dur:400ms; --panel-close-dur:350ms; --panel-blur:2px;
@@ -74,12 +79,21 @@
 @layer base{
   *{border-color:var(--border)}
   html,body,#root{height:100%}
-  body{margin:0;background:#020617;color:var(--foreground);font-family:var(--font-sans);font-size:15px;line-height:1.55;-webkit-font-smoothing:antialiased;overflow:hidden}
+  body{margin:0;background:#ffffff;color:var(--foreground);font-family:var(--font-sans);font-size:15px;line-height:1.55;-webkit-font-smoothing:antialiased;overflow:hidden}
   button,input,textarea,select{font-family:inherit}
   :focus-visible{outline:2px solid var(--ring);outline-offset:2px}
 }
 
-.ground{background:var(--ground);background-attachment:fixed}
+.ground{background:var(--ground)}
+
+/* ---------- Chatbox reveal (after Sail's glass-card carousel) ---------- */
+/* The card rises from below while growing to full size; its contents stay blurred until it lands. */
+.composer-rise{animation:composer-rise var(--rise-dur) var(--rise-ease) var(--rise-delay) both;transform-origin:50% 100%}
+.composer-rise .composer-body{animation:composer-unblur var(--rise-dur) var(--rise-ease) var(--rise-delay) both}
+@keyframes composer-rise{from{opacity:0;transform:translateY(var(--rise-from)) scale(var(--rise-scale))}to{opacity:1;transform:none}}
+@keyframes composer-unblur{0%,55%{filter:blur(var(--rise-blur))}100%{filter:blur(0)}}
+@media (prefers-reduced-motion: reduce){.composer-rise,.composer-rise .composer-body{animation:composer-fade 200ms linear both}}
+@keyframes composer-fade{from{opacity:0}to{opacity:1}}
 
 /* Frosted glass sidebar. Light frost (not dark glass) so dark text stays readable over both the navy
    top and the white foot of the ground; it deepens its shadow when it opens over the page. */
@@ -176,7 +190,7 @@ pre.code{white-space:pre-wrap;overflow-wrap:anywhere;max-height:320px;overflow:a
 /* ---------- Composer: send with dissolve (transitions.dev "Input clear with dissolve", adapted to a textarea) ---------- */
 .t-clear{position:relative}
 .t-clear-mirror,.t-clear-placeholder{position:absolute;pointer-events:none;overflow:hidden;z-index:2}
-.t-clear-glow{position:absolute;inset:0;pointer-events:none;opacity:0;z-index:3;mix-blend-mode:multiply;border-radius:inherit}
+.t-clear-glow{position:absolute;inset:0;pointer-events:none;opacity:0;z-index:3;mix-blend-mode:screen;border-radius:inherit}
 .t-clear.is-clearing textarea{-webkit-text-fill-color:transparent}
 .t-clear.is-clearing textarea::placeholder{color:transparent}
 .t-clear.is-clearing .t-clear-mirror{animation:clear-out var(--clear-out-dur) var(--ease-out) forwards}
@@ -215,4 +229,26 @@ pre.code{white-space:pre-wrap;overflow-wrap:anywhere;max-height:320px;overflow:a
   .t-clear.is-clearing .t-clear-mirror,.t-clear.is-clearing .t-clear-placeholder{animation-duration:1ms !important}
   .msg-in,.spin-once{animation:none !important}
   ::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none !important}
+}
+
+/* Keep the conversation legible over moving rain. */
+.chat-request {
+  background:linear-gradient(118deg,#233e78,var(--question));
+  box-shadow:0 4px 10px #172e5b1f;
+}
+.chat-reply {
+  color:var(--answer-ink);
+  background:linear-gradient(#f4f8ff,white 68px);
+  border:1px solid #cddbf0;
+  box-shadow:0 2px 4px #172e5b08,0 8px 24px #172e5b0e;
+  --muted-foreground:#475e7e;
+  --destructive:#b42336;
+}
+.chat-input {
+  background:#fff;
+  box-shadow:0 0 0 1.5px #94afe9,0 0 0 5px #edf3ff,0 10px 30px #1a438d21;
+  transition:box-shadow 150ms;
+}
+.chat-input:focus-within {
+  box-shadow:0 0 0 2px #235edd,0 0 0 5px #e0ebff,0 10px 30px #1a438d26;
 }

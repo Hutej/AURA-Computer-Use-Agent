@@ -1,7 +1,4 @@
-import {useEffect, useLayoutEffect, useRef, useState} from "react"
-import {generate} from "@/lib/generation/ui-generation.js"
-import "@/lib/generation/ui-generation.css"
-import "@/lib/generation/text-image-generation.css"
+import {useEffect, useRef, useState} from "react"
 import {Check, CircleCheck, CircleSlash, CircleX, FolderSearch, FilePlus2, Globe, X} from "lucide-react"
 import {Button} from "@/components/ui/button"
 import {Logo} from "@/components/Logo"
@@ -69,29 +66,30 @@ function AgentMessage({m, live, online, act}: {m: Extract<Message, {kind: "agent
   const steps: string[] = view.plan?.steps ?? view.steps ?? []
   const End = state === "COMPLETED" ? CircleCheck : state === "FAILED" ? CircleX : CircleSlash
   const endColor = state === "COMPLETED" ? "text-emerald-700" : state === "FAILED" ? "text-destructive" : "text-muted-foreground"
-  return <div className="msg-in flex items-start gap-3">
-    <Logo size={30} className="mt-1 shrink-0 drop-shadow-sm"/>
-    <div className="min-w-0 max-w-[85%] rounded-2xl rounded-tl-md bg-white px-4 py-3 shadow-[0_10px_30px_-14px_rgba(2,6,23,.45)]">
-      <div className="flex items-center gap-2 text-sm">
+  return <div className="msg-in flex">
+    <div className="chat-reply min-w-0 max-w-[96%] rounded-[20px] rounded-tl-md px-4 py-3 [overflow-wrap:anywhere] sm:max-w-[88%]">
+      <div className="flex flex-wrap items-center gap-2 text-[13px]">
+        <Logo size={21} className="shrink-0"/>
+        <span className="mr-auto pr-4 font-semibold tracking-wide">AURA</span>
         {done
           ? <span className={"inline-flex items-center gap-1.5 font-medium " + endColor}><End className="size-4" aria-hidden="true"/>{STATES[state]}</span>
           : <><Thinking label={STATES[state] ?? state} shimmer={state !== "WAITING_FOR_APPROVAL"} className="font-medium"/>
               <span className="text-xs text-muted-foreground tabular-nums">step {view.step ?? 1}</span></>}
       </div>
-      {done && state === "COMPLETED" && <p className="m-0 mt-1.5">{view.answer || "Done."}</p>}
+      {done && state === "COMPLETED" && <p className="m-0 mt-2 whitespace-pre-wrap leading-relaxed">{view.answer || "Done."}</p>}
       {done && state !== "COMPLETED" && <p className="m-0 mt-1.5 text-[15px]">{state === "CANCELLED" ? "The task was stopped before it finished." : failure(view.detail)}</p>}
       {!done && view.plan?.objective && <p className="m-0 mt-1 text-sm text-muted-foreground">{view.plan.objective}</p>}
       {current && state === "WAITING_FOR_APPROVAL" && live.approval &&
         <Approval live={live} online={online}
           onApprove={() => act("/approve/" + live.id + "/" + live.approval.id)} onDecline={() => act("/stop/" + live.id)}/>}
-      {(steps.length > 0 || view.verification?.length > 0) && <div className="mt-2.5 flex flex-col gap-1.5 border-t border-border pt-2">
+      {(steps.length > 0 || view.verification?.length > 0) && <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border pt-2">
         {view.verification?.length > 0 && <span className="flex flex-wrap items-center gap-1.5">
           <span className="text-xs text-muted-foreground">Checks</span>
           {view.verification.map((v: Row, i: number) => <span key={i}
             className={"inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium " + (v.passed ? "bg-emerald-50 text-emerald-800" : "bg-red-50 text-red-700")}>
             {v.passed ? <Check className="size-3" aria-hidden="true"/> : <X className="size-3" aria-hidden="true"/>}{v.field}</span>)}
         </span>}
-        {steps.length > 0 && <Disclosure summary={`Plan · ${steps.length} steps`}>
+        {steps.length > 0 && <Disclosure summary={`Plan · ${steps.length} ${steps.length === 1 ? "step" : "steps"}`}>
           <ol className="m-0 mb-1 mt-1.5 pl-5 text-sm text-slate-700">{steps.map((s, i) => <li key={i} className="py-0.5">{s}</li>)}</ol></Disclosure>}
       </div>}
     </div>
@@ -102,7 +100,7 @@ export function Chat({messages, live, online, busy, resume, intro, onSend, onSto
   messages: Message[]; live: Row; online: boolean; busy: boolean; resume: string; intro: number
   onSend: (text: string) => Promise<void>; onStop: () => void; onAct: (route: string) => void; onClearResume: () => void
 }) {
-  const end = useRef<HTMLDivElement>(null)
+  const thread = useRef<HTMLDivElement>(null)
   const composer = useRef<ComposerHandle>(null)
   const box = useRef<HTMLDivElement>(null)
   const [shown, setShown] = useState(false)
@@ -115,53 +113,55 @@ export function Chat({messages, live, online, busy, resume, intro, onSend, onSto
     return () => cancelAnimationFrame(r)
   }, [intro])
 
-  // transitions.dev UI generation: the chatbox is drawn as a dotted wireframe, then revealed.
-  // Plays on every mount, so the header's reload button replays it.
-  useLayoutEffect(() => {
-    const el = box.current
-    if (!el || generatedThisLoad) return // once per page load, not on every tab switch
-    generatedThisLoad = true
-    let run: ReturnType<typeof generate> | undefined
-    let cancelled = false
-    el.style.opacity = "0" // hold it until the runtime takes over, so it never flashes in first
-    document.fonts.ready.then(() => {
-      if (cancelled) return
-      el.style.opacity = ""
-      run = generate(el, {variant: "ui", mode: "skeleton", duration: 2000, delay: empty ? 220 : 0, keys: 3})
-    })
-    return () => { cancelled = true; run?.cancel(); el.style.opacity = "" }
-  }, [intro])
-  useEffect(() => { end.current?.scrollIntoView({block: "end", behavior: "smooth"}) }, [messages.length, live.state, live.step, live.approval?.id])
+  // Chatbox reveal after Sail: it rises from below, growing and unblurring, then a pixel halo of rain
+  // gathers around it. Once per page load (the header's reload button replays it), not on tab switches.
+  const [rise] = useState(() => { const first = !generatedThisLoad; generatedThisLoad = true; return first })
+  const [landed, setLanded] = useState(!rise)
+  useEffect(() => {
+    const el = thread.current
+    if (!el) return
+    let pinned = true
+    const track = () => { pinned = el.scrollHeight - el.scrollTop - el.clientHeight < 24 }
+    const resize = new ResizeObserver(() => { if (pinned) el.scrollTop = el.scrollHeight })
+    resize.observe(el)
+    el.addEventListener("scroll", track)
+    return () => { resize.disconnect(); el.removeEventListener("scroll", track) }
+  }, [empty])
+  useEffect(() => {
+    const el = thread.current
+    el?.scrollTo({top: el.scrollHeight, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"})
+  }, [messages.length, live.state, live.step, live.approval?.id])
 
   const hint = online ? "Enter to send · Shift+Enter for a new line" : "Backend disconnected"
   return <div className={"t-stagger flex h-full min-h-0 flex-col " + (empty ? "justify-center" : "") + (shown ? " is-shown" : "")}>
     {empty
-      ? <div className="mx-auto w-full max-w-2xl px-6 pb-8 text-center">
-          <h1 className="t-stagger-line m-0 text-[44px] font-semibold leading-[1.08] tracking-[-0.02em] text-white">Tell AURA what to do.</h1>
-          <p className="t-stagger-line t-stagger-line--2 mx-auto mb-0 mt-4 max-w-lg text-[17px] leading-relaxed text-blue-100/85">
+      ? <div data-rain-title="" className="mx-auto w-full max-w-2xl px-6 pb-8 text-center">
+          <h1 className="t-stagger-line m-0 text-[clamp(32px,6vw,56px)] font-bold leading-[1.02] tracking-[-0.035em] text-[var(--rain-ink)]">Tell AURA what to do.</h1>
+          <p className="t-stagger-line t-stagger-line--2 mx-auto mb-0 mt-4 max-w-lg text-[17px] leading-relaxed text-[#4a5270]">
             It plans each step on this computer, asks before it changes anything, and checks the result.</p>
         </div>
-      : <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-6 pb-6 pt-8">
+      : <div ref={thread} className="scroll-thin mt-[clamp(104px,calc(30svh-64px),340px)] min-h-0 flex-1 overflow-y-auto">
+          <div className="mx-auto flex w-full max-w-[688px] flex-col gap-4 px-5 py-3 sm:px-6">
             {messages.map(m => m.kind === "user"
               ? <div key={m.id} className="msg-in flex justify-end">
-                  <div className="max-w-[80%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-[#0a2a8f]/85 px-4 py-2.5 text-white shadow-sm ring-1 ring-white/15 backdrop-blur">{m.text}</div>
+                  <div className="chat-request max-w-[88%] whitespace-pre-wrap rounded-[19px] rounded-br-md px-4 py-2.5 text-white [overflow-wrap:anywhere] sm:max-w-[78%]">{m.text}</div>
                 </div>
               : <AgentMessage key={m.id} m={m} live={live} online={online} act={onAct}/>)}
-            <div ref={end}/>
           </div>
         </div>}
-    <div className={"shrink-0 px-6 " + (empty ? "" : "pb-5 pt-2")}>
-      <div ref={box} className="composer-vt mx-auto w-full max-w-2xl">
-        {resume && <div className="mb-2 flex items-center gap-2 rounded-xl bg-white/90 px-3 py-1.5 text-sm text-accent-foreground backdrop-blur">
+    <div className={"shrink-0 px-6 " + (empty ? "" : "pb-[clamp(100px,15svh,170px)] pt-2")}>
+      <div ref={box} data-rain-roof="" data-rain-halo={landed && empty ? "on" : "off"}
+        className={"composer-vt mx-auto w-full max-w-[640px]" + (rise ? " composer-rise" : "")}
+        onAnimationEnd={e => { if (e.target === e.currentTarget) setLanded(true) }}>
+        {resume && <div className="mb-2 flex items-center gap-2 rounded-xl bg-white px-3 py-1.5 text-sm text-accent-foreground ring-1 ring-[#e3e7f3]">
           Resuming a checkpoint: re-enter the original instruction to continue.
           <Button variant="link" size="sm" className="ml-auto h-auto p-0" onClick={onClearResume}>Clear</Button></div>}
-        <Composer ref={composer} online={online} busy={busy} hint={hint} onSend={onSend} onStop={onStop} idleGlow={empty}/>
+        <Composer ref={composer} online={online} busy={busy} hint={hint} onSend={onSend} onStop={onStop}/>
       </div>
     </div>
     {empty && <div className="t-stagger-line t-stagger-line--4 mx-auto mt-6 flex w-full max-w-2xl flex-wrap justify-center gap-3 px-6">
       {SUGGESTIONS.map(s => <button key={s.text} type="button" onClick={() => composer.current?.fill(s.text)}
-        className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-full border border-white/25 bg-white/10 px-4 text-sm text-white backdrop-blur transition-[background-color,transform] duration-150 hover:-translate-y-px hover:bg-white/20 active:translate-y-0">
+        className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-full border border-[#dfe4f2] bg-white px-4 text-sm text-[var(--rain-ink)] transition-[background-color,border-color,transform] duration-150 hover:-translate-y-px hover:border-[#c5cdea] hover:bg-[#f5f7ff] active:translate-y-0">
         <s.icon className="size-4 opacity-80" aria-hidden="true"/>{s.label}</button>)}
     </div>}
   </div>

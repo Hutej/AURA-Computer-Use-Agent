@@ -24,9 +24,10 @@ const duration = (a?: number, b?: number) => {
 /* ---------- shared building blocks ---------- */
 export function Page({title, lead, children}: {title: string; lead: string; children: ReactNode}) {
   return <div className="scroll-thin h-full overflow-y-auto">
-    <div className="mx-auto w-full max-w-5xl px-8 pb-10 pt-6">
-      <h1 className="m-0 text-[28px] font-semibold tracking-[-0.01em] text-white">{title}</h1>
-      <p className="mb-6 mt-1 max-w-2xl text-[15px] text-blue-100/80">{lead}</p>
+    {/* pt-16 starts the title below the cloud's dithered edge, on white. */}
+    <div className="mx-auto w-full max-w-5xl px-8 pb-10 pt-16">
+      <h1 className="m-0 text-[30px] font-bold tracking-[-0.025em] text-[var(--rain-ink)]">{title}</h1>
+      <p className="mb-6 mt-1 max-w-2xl text-[15px] text-[#4a5270]">{lead}</p>
       <div className="flex flex-col gap-4">{children}</div>
     </div>
   </div>

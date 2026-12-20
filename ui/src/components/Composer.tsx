@@ -1,5 +1,4 @@
 import {forwardRef, useEffect, useImperativeHandle, useRef, useState} from "react"
-import {BorderBeam} from "border-beam"
 import {ArrowUp, Square} from "lucide-react"
 import {Button} from "@/components/ui/button"
 
@@ -26,7 +25,7 @@ function streaks(text: string, el: HTMLTextAreaElement) {
       const cx = PAD_X + x + segW / 2
       const hw = Math.max(segW * 0.45, 8) * 1.5
       for (const [dx, rwm, rh, a] of [[0, .8, 7, .22], [hw * .45, .55, 8, .18], [-hw * .4, .65, 6, .16], [hw * .15, .9, 5, .14]]) {
-        layers.push(`radial-gradient(ellipse ${Math.max(hw * rwm, 2).toFixed(1)}px ${rh}px at ${(((cx + dx) / w) * 100).toFixed(2)}% ${y}%, rgba(29,99,237,${a}), transparent)`)
+        layers.push(`radial-gradient(ellipse ${Math.max(hw * rwm, 2).toFixed(1)}px ${rh}px at ${(((cx + dx) / w) * 100).toFixed(2)}% ${y}%, rgba(35,94,221,${a * 1.6}), transparent)`)
       }
     }
     x += segW
@@ -36,11 +35,8 @@ function streaks(text: string, el: HTMLTextAreaElement) {
 
 export const Composer = forwardRef<ComposerHandle, {
   online: boolean; busy: boolean; onSend: (text: string) => Promise<void>; onStop: () => void; hint?: string
-  /** Keep the beam running while idle (the empty start screen). */
-  idleGlow?: boolean
-}>(function Composer({online, busy, onSend, onStop, hint, idleGlow}, ref) {
+}>(function Composer({online, busy, onSend, onStop, hint}, ref) {
   const [text, setText] = useState("")
-  const [focused, setFocused] = useState(false)
   const [clearing, setClearing] = useState<{text: string; glow: string} | null>(null)
   const box = useRef<HTMLTextAreaElement>(null)
   const timer = useRef<number>(0)
@@ -59,7 +55,7 @@ export const Composer = forwardRef<ComposerHandle, {
   useEffect(() => () => clearTimeout(timer.current), [])
 
   const can = online && !busy && text.trim().length > 0
-  const placeholder = busy ? "AURA is working on a task…" : "Tell AURA what to do on this computer…"
+  const placeholder = busy ? "AURA is working on a task…" : "Ask AURA to do something…"
 
   async function submit() {
     if (!can || !box.current) return
@@ -71,30 +67,27 @@ export const Composer = forwardRef<ComposerHandle, {
     try { await onSend(value) } catch { setClearing(null); setText(value) }
   }
 
-  return <div className="w-full">
-    <BorderBeam size="md" colorVariant="colorful" theme="light" strength={busy ? 1 : 0.7} brightness={1.6}
-      active={busy || focused || !!idleGlow} duration={busy ? 2.2 : 3.2}>
-      <div className="rounded-[22px] bg-white shadow-[0_24px_60px_-20px_rgba(2,6,23,.55),0_2px_6px_rgba(2,6,23,.12)]">
-        <div className={"t-clear rounded-[22px]" + (clearing ? " is-clearing" : "")}>
-          <textarea ref={box} rows={1} value={text} aria-label="Task for AURA" placeholder={placeholder}
-            className="block max-h-[168px] min-h-[52px] w-full resize-none rounded-[22px] border-0 bg-transparent px-4 pb-1 pt-3.5 text-[15px] leading-6 text-foreground outline-none placeholder:text-slate-400"
-            onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
-            onChange={e => setText(e.target.value)}
-            onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void submit() } }}/>
-          {clearing && <>
-            <div className="t-clear-mirror left-0 right-0 top-0 whitespace-pre-wrap break-words px-4 pt-3.5 text-[15px] leading-6 text-foreground" aria-hidden="true">{clearing.text}</div>
-            <div className="t-clear-placeholder left-0 right-0 top-0 truncate px-4 pt-3.5 text-[15px] leading-6 text-slate-400" aria-hidden="true">{placeholder}</div>
-            <div className="t-clear-glow" style={{background: clearing.glow}} aria-hidden="true"/>
-          </>}
-        </div>
-        <div className="flex items-center justify-between gap-3 px-3 pb-3 pt-1">
-          <span className="pl-1 text-xs text-slate-400">{hint}</span>
-          {busy
-            ? <Button size="sm" variant="outline" className="rounded-full" onClick={onStop}><Square className="size-3 fill-current" aria-hidden="true"/>Stop</Button>
-            : <Button size="icon" aria-label="Send" disabled={!can} className="size-9 rounded-full" onClick={() => void submit()}>
-                <ArrowUp aria-hidden="true"/></Button>}
-        </div>
+  return <div className="chat-input rounded-[22px]">
+    <div className="composer-body flex items-end gap-1 pr-2">
+      <div className={"t-clear min-w-0 flex-1 overflow-hidden rounded-[22px]" + (clearing ? " is-clearing" : "")}>
+        <textarea ref={box} rows={1} value={text} aria-label="Task for AURA" title={hint} aria-description={hint} placeholder={placeholder}
+          className="block max-h-[168px] min-h-[52px] w-full resize-none rounded-[22px] border-0 bg-transparent px-4 py-3.5 text-[15px] leading-6 text-[var(--answer-ink)] caret-[var(--rain-umbrella)] outline-none placeholder:text-[var(--composer-muted)]"
+          onChange={e => setText(e.target.value)}
+          onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void submit() } }}/>
+        {clearing && <>
+          <div className="t-clear-mirror left-0 right-0 top-0 whitespace-pre-wrap break-words px-4 pt-3.5 text-[15px] leading-6 text-[var(--answer-ink)]" aria-hidden="true">{clearing.text}</div>
+          <div className="t-clear-placeholder left-0 right-0 top-0 truncate px-4 pt-3.5 text-[15px] leading-6 text-[var(--composer-muted)]" aria-hidden="true">{placeholder}</div>
+          <div className="t-clear-glow" style={{background: clearing.glow}} aria-hidden="true"/>
+        </>}
       </div>
-    </BorderBeam>
+      <div className="flex h-[52px] shrink-0 items-center">
+        {busy
+          ? <Button size="sm" variant="outline" className="rounded-full border-rose-200 bg-rose-50 text-rose-800 hover:bg-rose-100 hover:text-rose-900" onClick={onStop}>
+              <Square className="size-3 fill-current" aria-hidden="true"/>Stop</Button>
+          : <Button size="icon" aria-label="Send" disabled={!can} onClick={() => void submit()}
+              className="size-9 rounded-full bg-[#235edd] text-white hover:bg-[#1649bb] disabled:bg-[#e3ecff] disabled:text-[#4c679c] disabled:opacity-100">
+              <ArrowUp aria-hidden="true"/></Button>}
+      </div>
+    </div>
   </div>
 })
